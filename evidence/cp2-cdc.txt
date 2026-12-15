@@ -1,0 +1,38 @@
+# CP2 · Dữ liệu & CDC Evidence (Vai 1 — Thanh Tùng)
+
+Timestamp (local): 2026-12-15 17:01 +07:00
+Branch: feat/data-lakehouse
+
+## 2.1 Deterministic Data Generator (`data_gen/generate.py`)
+- `--seed 28 --verify-determinism`:
+  - `bytes=252940`, `sha256_run1=667f673082fc494c5620c9d2ff889f2990a4fbb27dde0b0943fcacb13b8b5458`
+  - `bytes=252940`, `sha256_run2=667f673082fc494c5620c9d2ff889f2990a4fbb27dde0b0943fcacb13b8b5458`
+  - Result: `DETERMINISM OK: identical SHA-256 across runs`
+- `--seed 99 --verify-determinism`: `bytes=252808`, `sha256=c4f08a6bd3be44523cb9126b3039dcc215c9e9f3e9ed18b1b395b990d096e090`
+- Seed Postgres (`capstone`):
+  - 1st run: `INSERT 0 220` (`crm.accounts`), `INSERT 0 2200` (`erp.orders`), `INSERT 0 320` (`erp.credit_requests`)
+  - 2nd run (idempotency): `INSERT 0 0` across all 3 tables
+  - Regions count: `8`; segment credit cap violations: `0`
+
+## 2.2 Policy Documents (`docs_corpus/documents.json`)
+- Validation (`docs_corpus/validate_docs.py`): `DOCS OK: total=43`
+- Categories: `agent: 6, credit: 6, data: 6, ops: 6, order: 6, privacy: 6, vendor: 7`
+- `min_role` distribution: `viewer: 35, analyst: 5, admin: 3`
+- Required docs verified: `DOC-CREDIT-01`, `DOC-CREDIT-02`, `DOC-CREDIT-03`, `DOC-CREDIT-04`, `DOC-VENDOR-07` (prompt injection test doc)
+
+## 2.3 Kafka + Debezium CDC (`compose/data.yml`, `cdc/register-connector.sh`)
+- Containers:
+  - `vin-day28-kafka-1` (`apache/kafka:3.9.1`, KRaft, healthy, internal `9092/tcp`)
+  - `vin-day28-connect-1` (`quay.io/debezium/connect:3.2.0.Final`, healthy, `127.0.0.1:28115->8083/tcp`)
+  - `vin-day28-register-cdc-1` (`Exited (0)`)
+- Connector status (`GET http://127.0.0.1:28115/connectors/day28-postgres-cdc/status`):
+  `{"name":"day28-postgres-cdc","connector":{"state":"RUNNING"},"tasks":[{"id":0,"state":"RUNNING"}],"type":"source"}`
+- Snapshot topic offsets:
+  - `vin.crm.accounts:0:220`
+  - `vin.erp.orders:0:2200`
+  - `vin.erp.credit_requests:0:320`
+- Live CDC UPDATE test:
+  - Ran `UPDATE crm.accounts SET credit_vnd = 290000000 WHERE id = 'C-1001'`
+  - Captured Kafka message at `vin.crm.accounts` partition `0`, offset `220`:
+    `op="u"`, `before.credit_vnd=280000000`, `after.credit_vnd=290000000`, `schema="crm"`, `table="accounts"`
+  - Restored `C-1001` `credit_vnd = 280000000` -> topic offset advanced to `vin.crm.accounts:0:222`
