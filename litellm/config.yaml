@@ -1,0 +1,52 @@
+# LiteLLM gateway (Vai 2). Không ghi khóa hay tên model vào file này:
+# LLM_API_KEY, LLM_MODEL lấy từ .llm.env (chỉ container litellm đọc); bí mật khác từ .env.
+
+model_list:
+  # Mô hình chat của nhóm, dùng chung cho agent-api và research-agent.
+  - model_name: llm
+    litellm_params:
+      model: os.environ/LLM_MODEL
+      api_key: os.environ/LLM_API_KEY
+    # Nếu model chưa có trong bảng giá của LiteLLM thì khai báo giá ở đây để spend không bằng 0:
+    # model_info:
+    #   input_cost_per_token: 0.000001
+    #   output_cost_per_token: 0.000005
+
+  # Embedding 384 chiều do vllm-embedding phục vụ (mạng nội bộ `models`, không ra Internet).
+  - model_name: embed
+    litellm_params:
+      model: hosted_vllm/embed
+      api_base: http://vllm-embedding:8000/v1
+      api_key: "none"
+    model_info:
+      mode: embedding
+      input_cost_per_token: 0
+      output_cost_per_token: 0
+
+# Ba MCP server sau MỘT endpoint /mcp. Client gửi JWT người dùng qua header
+# `x-mcp-<server>-authorization: Bearer <jwt>`; từng server tự verify lại.
+mcp_servers:
+  mcp_data:
+    url: http://mcp-data:8000/mcp
+    transport: http
+    auth_type: bearer_token
+  mcp_knowledge:
+    url: http://mcp-knowledge:8000/mcp
+    transport: http
+    auth_type: bearer_token
+  mcp_actions:
+    url: http://mcp-actions:8000/mcp
+    transport: http
+    auth_type: bearer_token
+
+litellm_settings:
+  callbacks: ["prometheus"]
+  # Bản v1.111 mặc định bắt auth cho /metrics -> Prometheus nhận 401. Theo quy ước nhóm (docs/DECISIONS.md mục 7)
+  # /metrics không cần token (chỉ trong mạng compose + 127.0.0.1); không đưa master key cho Prometheus.
+  require_auth_for_metrics_endpoint: false
+  drop_params: true
+  request_timeout: 120
+
+general_settings:
+  master_key: os.environ/LITELLM_MASTER_KEY
+  database_url: os.environ/DATABASE_URL
