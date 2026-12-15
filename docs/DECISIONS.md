@@ -66,6 +66,7 @@ Tài liệu này chốt các hợp đồng dùng chung giữa 3 thành viên tr�
 
 - **`.env`**: tự sinh bởi `scripts/init_env.py` từ [.env.example](../.env.example) với secret ngẫu nhiên >= 24 ký tự (32 hex chars), quyền `600` trên POSIX, nằm trong `.gitignore` (tuyệt đối không commit).
 - **`.llm.env`**: mỗi máy/nhóm tự tạo thủ công từ [.llm.env.example](../.llm.env.example), chứa `LLM_API_KEY` và `LLM_MODEL` của nhà cung cấp nhóm chọn (OpenRouter/OpenAI/Anthropic...), **bật giới hạn chi tiêu** (~5 USD), quyền `600` trên POSIX, nằm trong `.gitignore`.
+- **Mô hình nhóm chọn (CP0, 2026-12-15)**: OpenAI `LLM_MODEL=openai/gpt-4o-mini` (tool calling, tiếng Việt, context 128k). Đã kiểm qua LiteLLM alias `llm`: chat và tool calling OK (xem `evidence/cp1-core.txt` mục 2.3).
 - Mọi service không đọc `.llm.env` trực tiếp; **chỉ `litellm`** đọc `LLM_API_KEY` và `LLM_MODEL` để giảng viên có thể thay key/model của mình khi chấm.
 
 ## 7. Quy ước cổng nội bộ & quan sát (Vai 2 đề xuất, CP1/CP6)

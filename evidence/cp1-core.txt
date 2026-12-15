@@ -35,4 +35,44 @@ Branch: feat/data-lakehouse
 ---
 
 ## Part 2: AI Core (Vai 2 — Phùng Quang Trà)
-_(Vai 2 bổ sung bằng chứng `vllm-embedding` và `litellm` vào đây sau khi hoàn tất phần AI Core.)_
+Timestamp (local): 2026-12-15 16:55 +07:00
+Branch: phungquangtra (chạy cùng Part 1: `docker compose ... --profile core up -d`)
+
+### 2.1 vllm-embedding (`vllm/vllm-openai-cpu:v0.35.0`)
+- `make models`: `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2@e8f8c211226b`, 11 file, `hidden_size=384`; chạy lại: tải mới 0 (idempotent)
+- Container: `vin-day28-vllm-embedding-1` (`healthy` sau ~75 s), không publish cổng (`ports={}`)
+- Mạng: chỉ `vin-day28_models` (`internal=true`); gọi `https://huggingface.co` từ trong container: bị chặn (URLError) -> chạy offline từ `./models:ro`
+- `GET /v1/models` (trong container): `embed`, `max_model_len=512`; pooling `MEAN(source=sentence_transformers)`
+- RAM: 3.655 GiB / mem_limit 5 GiB; `shm_size=512m`
+- Lỗi đã gặp: (1) `--max-model-len 512` bị từ chối vì `sentence_bert_config.json` đặt 128 -> `VLLM_ALLOW_LONG_MAX_MODEL_LEN=1` (BERT có position embedding tuyệt đối tới 512); (2) `/dev/shm` 64 MiB < 160 MiB cần -> `shm_size: 512m`
+
+### 2.2 LiteLLM (`ghcr.io/berriai/litellm:v1.111.0`, DB `litellm`)
+- `GET /health/liveliness`: `HTTP 200`
+- `GET /health/readiness`: `HTTP 200`, db=`connected`, litellm_version=`None`
+- `POST /v1/embeddings` không có key: `HTTP 401`
+- `POST /v1/embeddings` key sai (`sk-wrong-...`): `HTTP 401`
+- `GET /v1/models` (master key, lúc `.llm.env` còn trống): `HTTP 200` -> ['embed'] (có `llm` sau khi điền, xem 2.3)
+- Virtual key (tạo bởi one-shot `litellm-init`, giá trị = `sk-` + biến trong `.env`):
+  - `agent-api`: models=['llm'], max_budget=1.0 USD, spend=0.0
+  - `research-agent`: models=['llm'], max_budget=0.5 USD, spend=0.0
+  - `embedder`: models=['embed'], max_budget=0.1 USD, spend=0.0
+- `POST /v1/embeddings` model `embed` bằng key `embedder`: `HTTP 200`, 3 vector, số chiều=[384], usage=25 prompt tokens
+- Key `agent-api` (chỉ được `llm`) gọi `embed`: `HTTP 403` (bị chặn theo models của key)
+- Key `embedder` (chỉ được `embed`) gọi `llm`: `HTTP 403` (bị chặn theo models của key)
+- `GET /metrics` (không có `/` cuối): `HTTP 307`
+- `GET /metrics/`: `HTTP 200`, 54 chuỗi `litellm_*`, ví dụ: litellm_input_tokens_metric_total, litellm_proxy_total_requests_metric_total, litellm_remaining_api_key_budget_metric, litellm_spend_metric_total
+- Đếm request của key `embedder` trên `/metrics/`: 2 series, tổng = 2
+- Spend log trong DB `litellm` (`LiteLLM_SpendLogs`, ghi theo lô ~1 phút): `embed | aembedding | 4 dòng | 25 token | spend 0` (alias `embed` khai báo chi phí 0)
+- RAM litellm: 1.097 GiB / mem_limit 2 GiB
+- Lỗi đã gặp: LiteLLM v1.111 mặc định bắt auth cho `/metrics` (Prometheus nhận 401) -> `litellm_settings.require_auth_for_metrics_endpoint: false`
+
+### 2.3 Alias `llm` (sau khi điền `.llm.env`, recreate `litellm`)
+Timestamp (local): 2026-12-15 16:59 +07:00
+- `.llm.env`: `LLM_MODEL=openai/gpt-4o-mini`, key 164 ký tự (không in), gitignored; trong container không dính `\r` dù file CRLF
+- `GET /v1/models`: `HTTP 200` -> ['llm', 'embed']
+- `POST /v1/chat/completions` model `llm` (key `agent-api`): `HTTP 200`, 2.8s, model thực=llm, tokens in/out=24/10, trả lời: "Thủ đô của Việt Nam là Hà Nội."
+- Tool calling qua `llm`: `HTTP 200`, finish_reason=tool_calls, tool_calls=[('read_crm', {'account_id': 'C-1001'})]
+- Spend key `agent-api`: 0.0 -> 0.00003075 USD (ghi theo lô, chờ ~5s); max_budget 1.0 USD
+
+### 2.4 Còn thiếu
+- Callback Langfuse (OTel) của LiteLLM: chờ khóa Langfuse (Vai 3, CP6).
