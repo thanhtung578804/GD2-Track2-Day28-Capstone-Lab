@@ -27,6 +27,7 @@ Tự kiểm: `tools/list` thấy đủ công cụ; viewer gọi `read_erp` -> 40
 ## CP5 · Agent
 agent-api, bộ nhớ Postgres, duyệt người, sandbox-runner.
 Tự kiểm: chạy [tests/ACCEPTANCE.md](../tests/ACCEPTANCE.md) từng case thủ công; restart `agent-api` rồi hỏi "khách hàng đó" vẫn đúng; sandbox tính tổng và báo lỗi thật khi gọi mạng.
+Sau `make up` và khi pipeline đã công bố Gold và tài liệu, chạy `python scripts/cp5_smoke.py` để kiểm tra 10 ca CP5 qua API thật. Script dùng dữ liệu mẫu, tạo yêu cầu hạn mức thử nghiệm, gọi model theo ngân sách đã cấu hình và restart `agent-api` ở ca bộ nhớ.
 
 ## CP6 · Quan sát
 Prometheus 10/10 target up, SLO rule nạp, Grafana dashboard >= 12 panel có dữ liệu, Langfuse thấy trace `agent-chat` với span tool và trace LiteLLM.
