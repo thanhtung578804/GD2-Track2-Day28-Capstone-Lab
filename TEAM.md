@@ -2,7 +2,11 @@
 
 | Họ tên | MSSV | GitHub | Vai chính | Vai phụ |
 |---|---|---|---|---|
-| _(điền)_ | | | | |
+| Thanh Tùng | | `thanhtung578804` | Vai 1 — Data & Lakehouse | Review PR Vai 2 (truy vấn CRM/ERP/Gold/Qdrant) |
+| Phùng Quang Trà | 2A202604094 | `phungtr` | Vai 2 — Gateway, MCP, A2A & Metrics (nhánh `phungquangtra`) | Prometheus/Grafana (nửa phần E) |
+| Nguyễn Trọng Truyền | | | Vai 3 — Platform, Agent, Sandbox, Tracing & QA | Langfuse, bộ test chấp nhận |
+
+Chi tiết phạm vi từng vai: [TASK-ALLOCATION.md](TASK-ALLOCATION.md). Quy ước chung: [docs/DECISIONS.md](docs/DECISIONS.md).
 
 Vai gợi ý (nhóm 3 người gộp bớt, nhóm 6 người tách riêng):
 - **Platform**: compose, mạng, volume, healthcheck, `make up`, secret/env.
