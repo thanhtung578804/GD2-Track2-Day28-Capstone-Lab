@@ -5,8 +5,8 @@
 # - minio-init     (CP1.2 · Vai 1, one-shot tạo 3 bucket, thoát mã 0)
 # - qdrant         (CP1.3 · Vai 1, 127.0.0.1:28107, api-key, mem_limit: 1g)
 # - vllm-embedding (CP1   · Vai 2, mạng nội bộ `models`, mount ./models:ro, mem_limit: 5g)
-# Sẽ bổ sung tiếp (Vai 2):
-# - litellm        (CP1   · Vai 2, 127.0.0.1:28108, đọc .llm.env, mem_limit: 2g)
+# - litellm        (CP1   · Vai 2, 127.0.0.1:28108, DB `litellm`, đọc .llm.env, mem_limit: 2g)
+# - litellm-init   (CP1   · Vai 2, one-shot tạo virtual key có ngân sách, thoát mã 0)
 
 services:
   # ---------------------------------------------------------------- Vai 1
@@ -138,6 +138,60 @@ services:
       timeout: 5s
       retries: 30
       start_period: 60s
+
+  # Gateway LLM/embedding/MCP. Chỉ service này đọc .llm.env (LLM_API_KEY, LLM_MODEL).
+  litellm:
+    image: ghcr.io/berriai/litellm:v1.111.0
+    profiles: ["core"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      vllm-embedding:
+        condition: service_healthy
+    command: ["--config", "/app/config.yaml", "--port", "4000"]
+    env_file:
+      - path: .llm.env
+        required: false
+    environment:
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:?chạy make init-env}
+      DATABASE_URL: postgresql://litellm:${LITELLM_DB_PASSWORD:?chạy make init-env}@postgres:5432/litellm
+      STORE_MODEL_IN_DB: "False"
+      LITELLM_TELEMETRY: "False"
+    volumes:
+      - ./litellm/config.yaml:/app/config.yaml:ro
+    ports:
+      - "127.0.0.1:28108:4000"
+    # core-net: postgres + Internet tới nhà cung cấp LLM; models: vllm-embedding;
+    # agents-net: agent-api/MCP/research-agent; obs-net: Langfuse (OTel).
+    networks: [core-net, agents-net, obs-net, models]
+    mem_limit: 2g
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:4000/health/liveliness', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 60s
+
+  # Virtual key có ngân sách. Giá trị key = "sk-" + biến trong .env, service dùng key cũng ghép y như vậy.
+  litellm-init:
+    image: python:3.12-slim
+    profiles: ["core"]
+    restart: "no"
+    depends_on:
+      litellm:
+        condition: service_healthy
+    environment:
+      LITELLM_URL: http://litellm:4000
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:?chạy make init-env}
+      AGENT_KEY: sk-${LITELLM_AGENT_KEY:?chạy make init-env}
+      RESEARCH_KEY: sk-${LITELLM_RESEARCH_KEY:?chạy make init-env}
+      EMBED_KEY: sk-${LITELLM_EMBED_KEY:?chạy make init-env}
+    volumes:
+      - ./litellm/init_keys.py:/app/init_keys.py:ro
+    command: ["python", "-I", "/app/init_keys.py"]
+    networks: [core-net]
+    mem_limit: 128m
 
 volumes:
   pgdata:
