@@ -1,0 +1,6 @@
+# Compose Agent & Sandbox (Vai 3) — CP5
+# Services sẽ bổ sung ở CP5 (profile: ["agents"]):
+# - agent-api      (FastAPI + LangGraph checkpointer, 127.0.0.1:28101, mem_limit: 512m)
+# - sandbox-runner (FastAPI + Docker SDK, mạng nội bộ `sandbox-net`, mem_limit: 384m)
+
+services: {}

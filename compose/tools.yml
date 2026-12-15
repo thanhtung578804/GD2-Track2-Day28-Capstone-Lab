@@ -1,0 +1,8 @@
+# Compose MCP & A2A Tools (Vai 2) — CP4
+# Services sẽ bổ sung ở CP4 (profile: ["agents"]):
+# - mcp-data       (127.0.0.1:28112, mem_limit: 384m)
+# - mcp-knowledge  (127.0.0.1:28113, mem_limit: 384m)
+# - mcp-actions    (127.0.0.1:28114, mem_limit: 384m)
+# - research-agent (A2A SDK, 127.0.0.1:28111, mem_limit: 384m)
+
+services: {}

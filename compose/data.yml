@@ -1,0 +1,10 @@
+# Compose Data & Lakehouse (Vai 1) — CP2 & CP3
+# Services sẽ bổ sung ở CP2–CP3 (profile: ["data"]):
+# - kafka             (apache/kafka:3.9.1 KRaft, không publish port, mem_limit: 1200m)
+# - connect           (quay.io/debezium/connect:3.2.0.Final, 127.0.0.1:28115, mem_limit: 1300m)
+# - register-cdc      (one-shot đăng ký Debezium connector, thoát mã 0)
+# - airflow-webserver (apache/airflow:2.11.1-python3.11, 127.0.0.1:28102, mem_limit: 1800m)
+# - airflow-scheduler (apache/airflow:2.11.1-python3.11, mem_limit: 1800m)
+# - pipeline          (Python 3.12 FastAPI + DuckDB + Delta Lake, 127.0.0.1:28116, mem_limit: 2g)
+
+services: {}

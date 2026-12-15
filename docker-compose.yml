@@ -1,0 +1,19 @@
+# Khung Docker Compose tổng cho Capstone Day 28 (CP0).
+# Makefile sẽ ghép file này với các file trong `compose/*.yml` qua các cờ `-f`
+# để chạy đồng nhất trên Windows, macOS và Linux mà không gặp lỗi COMPOSE_PATH_SEPARATOR.
+
+name: vin-day28
+
+networks:
+  core-net:
+    driver: bridge
+  agents-net:
+    driver: bridge
+  obs-net:
+    driver: bridge
+  sandbox-net:
+    driver: bridge
+    internal: true
+  models:
+    driver: bridge
+    internal: true

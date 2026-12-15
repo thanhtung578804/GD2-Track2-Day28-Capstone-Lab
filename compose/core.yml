@@ -1,0 +1,9 @@
+# Compose Core (Vai 1 & Vai 2) — CP1
+# Services sẽ bổ sung ở CP1 (profile: ["core"]):
+# - postgres       (pgvector/pgvector:pg16, wal_level=logical, không publish port, mem_limit: 1g)
+# - minio          (127.0.0.1:28103-28104, buckets: lake, artifacts, langfuse, mem_limit: 800m)
+# - qdrant         (qdrant/qdrant:v1.20.3, 127.0.0.1:28107, api-key, mem_limit: 1g)
+# - vllm-embedding (vllm/vllm-openai-cpu:v0.35.0, mạng nội bộ `models`, mount ./models:ro, mem_limit: 5g)
+# - litellm        (ghcr.io/berriai/litellm:v1.111.0, 127.0.0.1:28108, đọc .llm.env, mem_limit: 2g)
+
+services: {}

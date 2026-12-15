@@ -1,0 +1,10 @@
+# Compose Observability (Vai 2 & Vai 3) — CP6
+# Services sẽ bổ sung ở CP6 (profile: ["observability"]):
+# - prometheus      (prom/prometheus:v3.5.0, 127.0.0.1:28106, mem_limit: 512m)
+# - grafana         (grafana/grafana:12.1.1, 127.0.0.1:28105, mem_limit: 512m)
+# - clickhouse      (clickhouse/clickhouse-server:25.8.33.6-alpine, mem_limit: 3g)
+# - redis           (redis:7.2.11-alpine có mật khẩu, mem_limit: 256m)
+# - langfuse-web    (langfuse/langfuse:3.227.1, 127.0.0.1:28109, mem_limit: 3g)
+# - langfuse-worker (langfuse/langfuse-worker:3.227.1, mem_limit: 1500m)
+
+services: {}
