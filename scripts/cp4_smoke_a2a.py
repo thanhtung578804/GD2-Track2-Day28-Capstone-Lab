@@ -119,3 +119,4 @@ async def main():
 
 
 asyncio.run(main())
+raise SystemExit(0 if results and all(results) else 1)  # để make test/CI thấy ca FAIL

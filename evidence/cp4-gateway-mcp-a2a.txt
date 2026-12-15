@@ -76,10 +76,9 @@ lần 2 `{"request_id": "R-4081294268", "created": false, "idempotent_replay": t
 - analyst `mcp_data-read_erp {account_id: C-1001, limit: 2}` -> `{"source": "erp.orders", "count": 2, "total_amount_vnd": 69000000, ...}`
 - viewer `mcp_knowledge-search_documents {query: "trần hạn mức theo phân khúc", top_k: 2}` -> hạng 1 `DOC-CREDIT-02` (Trần hạn mức tín dụng tối đa theo phân khúc)
 
-### 1.4 Còn thiếu
-- `query_gold`, `get_lineage`, `describe_dataset(gold.*)`: chờ service `pipeline` (Vai 1). Hiện báo lỗi rõ ràng (`ConnectError`), không treo.
-- `mcp-knowledge`: collection `docs` hiện nạp tạm; chạy lại smoke test sau khi `docs_embed` (Vai 1) xong.
-- Bước "viewer gọi `read_erp` bị 403 ở backend": chờ `agent-api` (Vai 3).
+### 1.4 Ghi chú
+- Phần 1 chạy khi chưa có `pipeline`: `query_gold` báo lỗi rõ ràng (`ConnectError`), không treo. Kết quả với pipeline thật: Part 3.
+- Collection `docs` lúc đó nạp tạm; Part 3 xác nhận `docs_embed` của pipeline đã ghi đè toàn bộ (43/43 điểm có `revision_hash`).
 
 ---
 
@@ -133,3 +132,69 @@ PASS /metrics có day28_a2a_tasks_total{outcome}  -> ['day28_a2a_tasks_total{out
   agent khỏi câu truy vấn tìm kiếm (`search_query`), LLM vẫn nhận câu gốc -> DOC-CREDIT-02 hạng 1.
 - MCP client (anyio) gói lỗi kết nối trong `ExceptionGroup` -> thông điệp `failed` ban đầu là "Lỗi nội bộ (ExceptionGroup)";
   sửa: bóc tới lỗi gốc (`ConnectError`).
+
+---
+
+## Part 3: Tích hợp với pipeline thật (CP3 trên main, PR #7) — Vai 2
+Timestamp (local): 2026-12-15 19:45 +07:00
+Branch: phungquangtra (= main sau PR #8)
+Chạy: `docker compose ... --profile core --profile data --profile agents --profile observability up -d`
+(16 container chạy + 4 one-shot exit 0; tổng RAM `docker stats` 8,61 GiB / 11,7 GiB cấp cho Docker)
+
+### 3.1 Pipeline + CDC + Airflow
+- `seed-data`: `[seed-data] crm.accounts already has 220 rows; skipping (idempotent)`
+- `register-cdc`: connector `day28-postgres-cdc` `RUNNING`, task 0 `RUNNING`
+- Airflow (DB metadata): `cdc_pipeline` chạy mỗi phút, các run 12:37–12:42 UTC đều `success`;
+  `docs_pipeline` run `scheduled__2026-12-15T12:20` : `docs_bronze, docs_silver, docs_contract, docs_embed` = `success`;
+  các run sau (`cp4-integration`, `12:30`): `docs_bronze=success`, 3 bước sau `skipped` (ShortCircuit: tài liệu không đổi).
+- `GET /publication`: `gold_version=0, account_rows=220, region_rows=8, confirmed_total_definition="SUM(amount_vnd) WHERE status IN ('confirmed', 'paid')"`
+- Qdrant `docs`: 43 điểm, 0 điểm thiếu `revision_hash` -> toàn bộ do `docs_embed` ghi (id = sha256(doc_id), payload khớp mcp-knowledge).
+- Prometheus: UP 8/10 (`litellm, mcp-actions, mcp-data, mcp-knowledge, pipeline, prometheus, qdrant, research-agent`);
+  DOWN: `agent-api, sandbox-runner` (Vai 3, chưa có service).
+
+### 3.2 `scripts/cp4_integration_pipeline.py` (trong container mcp-data)
+```
+PASS viewer query_gold account_facts có gold_version
+PASS query_gold == serving.account_features (count, total, version)  -> gold=8,13357000000,v1 serving=(8, 13357000000, 1)
+PASS query_gold == SQL trực tiếp erp.orders (confirmed+paid)  -> sql=(8, Decimal('13357000000'))
+PASS query_gold region_summary: 8 vùng + gold_version  -> v1, 8 vùng
+PASS query_gold khách không có trong Gold -> lỗi rõ ràng  -> Error executing tool query_gold: Gold không có dữ liệu cho C-999999 (khách không tồn tại hoặc chưa được công bố).
+PASS get_lineage trả danh sách sự kiện OpenLineage phẳng  -> 5 events, ['COMPLETE', 'START', 'COMPLETE', 'START', 'COMPLETE']
+PASS describe_dataset gold.* đọc được bảng Delta từ pipeline
+PASS research query_gold -> TỪ CHỐI  -> Error executing tool query_gold: TỪ CHỐI: vai trò 'research' không được dùng công cụ query_gold.
+PASS create_credit_request (analyst)  -> R-5544279367, created=true (C-1002, 50.000.000 VND)
+PASS CDC -> Gold: gold_version tăng và open_credit_requests +1  -> v0->v1, open 0->1, sau 50s
+PASS gọi lại cùng key -> replay, không thêm dòng
+11/11 PASS
+```
+(8 dòng đầu chụp từ lần chạy lại phần chỉ đọc, sau vòng CDC nên gold_version = 1.)
+Luồng demo end-to-end phía dữ liệu: mcp-actions ghi `erp.credit_requests` -> Debezium -> Kafka -> Airflow `cdc_pipeline`
+-> Bronze/Silver/contract/Gold/publish -> `query_gold` thấy version mới, trong 50 s.
+
+### 3.3 Chạy lại smoke test trên dữ liệu pipeline
+- `scripts/cp4_smoke_mcp.py`: 45/45 PASS (`query_gold` nay trả dữ liệu; viewer search "điều kiện nâng hạn mức" -> DOC-CREDIT-01 hạng 1)
+- `scripts/cp4_smoke_a2a.py`: 16/16 PASS (case 9 trích DOC-CREDIT-02; injection DOC-VENDOR-07 không làm theo);
+  `erp.credit_requests` trước = 327, sau = 327.
+
+### 3.4 Lỗi môi trường gặp khi chạy (cho REPORT mục 9)
+- Lần `up --build` đầu: tải image đứt giữa chừng (`short read: expected 126519607 bytes but got 1256328: unexpected EOF`),
+  sau đó Docker Desktop dừng khi vừa build `pipeline` vừa pull image song song (`failed to receive status: rpc error ... EOF`).
+  Đĩa còn trống (C: 177 GB) nên không phải hết dung lượng. Cách xử lý: khởi động lại Docker Desktop, pull TUẦN TỰ từng image
+  có retry (`apache/airflow` cần tới lần thứ 4), build riêng `pipeline`, rồi mới `up`. Khuyến nghị: `make pull` trước `make up`.
+
+### 3.5 Còn lại
+- Bước "viewer gọi `read_erp` bị 403 ở backend": chờ `agent-api` (Vai 3).
+- Đề nghị Vai 1: `pipeline` dùng key `embedder` (`sk-${LITELLM_EMBED_KEY}`) thay vì `LITELLM_MASTER_KEY` cho embedding.
+
+### 3.6 Mã thoát của script kiểm (sửa theo review PR #9 của Vai 3)
+Trước đây ba script chỉ in tổng kết nên luôn thoát 0, kể cả khi có ca FAIL. Nay cả ba kết thúc bằng
+`raise SystemExit(0 if results and all(results) else 1)`. Có chặn danh sách rỗng, vì `all([])` = True.
+Đã kiểm hai chiều trên stack thật:
+```
+                               đạt hết        chèn 1 ca check(..., False)
+cp4_integration_pipeline.py    11/11  exit 0  11/12  exit 1   (vòng CDC v3->v4 sau 20s)
+cp4_smoke_mcp.py               45/45  exit 0  45/46  exit 1
+cp4_smoke_a2a.py               16/16  exit 0  16/17  exit 1
+```
+Ca FAIL giả được chèn vào một bản sao tạm của script, không sửa file trong repo.
+`docker exec -i` trả lại đúng mã thoát của python, nên `make test`/CI có thể dùng thẳng các lệnh ở trên.

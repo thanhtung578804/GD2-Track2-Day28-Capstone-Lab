@@ -1,0 +1,69 @@
+# CP6 · Quan sát (Prometheus, SLO, Grafana) Evidence
+
+## Part 1: Prometheus + SLO + Grafana (Vai 2 — Phùng Quang Trà)
+Timestamp (local): 2026-12-15 20:13 +07:00
+Branch: phungquangtra (= main sau PR #8 + evidence CP4)
+Chạy: `docker compose ... --profile core --profile data --profile agents --profile observability up -d`
+(16 container chạy; agent-api, sandbox-runner, Langfuse chưa có — Vai 3)
+
+### 1.1 Prometheus (`prom/prometheus:v3.5.0`, 127.0.0.1:28106, scrape_interval 10s)
+- Target UP 8/10: `litellm, mcp-actions, mcp-data, mcp-knowledge, pipeline, prometheus, qdrant, research-agent`
+- DOWN 2/10: `agent-api, sandbox-runner` (service chưa tồn tại -> `ScrapeDown` đang firing đúng cho 2 job này)
+- `GET /api/v1/rules`: 9 rule `health=ok`
+  - recording: `availability_1h, chats_1h, latency_p95_5m, chats_5m`
+  - alert: `AvailabilityLow, LatencyP95High, PipelineStalled, PipelineErrors, ScrapeDown`
+- `promtool check rules slo.yaml` -> `SUCCESS: 9 rules found`
+- `promtool test rules tests/slo_test.yaml` -> `SUCCESS` (PipelineStalled/PipelineErrors/ScrapeDown/AvailabilityLow/LatencyP95High)
+
+### 1.2 Không báo sai khi nhàn rỗi
+- Nguồn CRM/ERP không đổi -> Gold giữ nguyên version, panel "Độ tươi Gold" lên 18,7 phút (đỏ) nhưng KHÔNG có alert nào về độ tươi.
+- `PipelineStalled` đo nhịp tim bước `bronze` (Airflow gọi mỗi phút, `outcome="ok"` kể cả `changed=false`):
+  trước drill `sum(increase(day28_pipeline_steps_total{step="bronze",outcome="ok"}[15m])) = 15.1` -> `inactive`.
+- Tổng bộ đếm pipeline tại thời điểm kiểm: `bronze ok 20, silver/contract/gold/publish ok 4, docs_bronze ok 4,
+  docs_silver/docs_contract/docs_embed ok 1`; `failed|error` = 0.
+
+### 1.3 Drill: tắt pipeline -> alert -> bật lại -> hết (script ghi mỗi 10 s qua `/api/v1/alerts`)
+```
+19:55:36 trạng thái ban đầu: {'ScrapeDown{pipeline}': 'inactive', 'PipelineStalled': 'inactive'}  (bronze ok 15m = 15.1)
+19:55:36 docker stop vin-day28-pipeline-1
+19:55:57 pipeline TẮT: {'ScrapeDown{pipeline}': 'pending', 'PipelineStalled': 'inactive'}  (bronze ok 15m = 15.1)
+19:56:57 pipeline TẮT: {'ScrapeDown{pipeline}': 'firing', 'PipelineStalled': 'inactive'}  (bronze ok 15m = 13.2)
+20:09:57 pipeline TẮT: {'ScrapeDown{pipeline}': 'firing', 'PipelineStalled': 'pending'}  (bronze ok 15m = 0.0)
+20:11:07 pipeline TẮT: {'ScrapeDown{pipeline}': 'firing', 'PipelineStalled': 'firing'}  (bronze ok 15m = 0.0)
+20:11:07 cả hai firing sau 930s
+20:11:07 docker start vin-day28-pipeline-1
+20:11:38 pipeline BẬT: {'ScrapeDown{pipeline}': 'inactive', 'PipelineStalled': 'inactive'}  (bronze ok 15m = 1.2)
+20:11:38 cả hai hết sau 30s
+```
+- `ScrapeDown{pipeline}` firing sau 81 s (`up == 0` + `for: 1m`).
+- `PipelineStalled` firing sau 15,5 phút (cửa sổ 15m + `for: 1m`); nhờ `or vector(0)` vẫn bắn khi series của pipeline biến mất.
+- Bật lại: cả hai hết sau 30 s (Airflow chạy bronze ngay phút kế tiếp).
+- Airflow `cdc_pipeline` (DB metadata): 19:48–19:55 `success`, 19:56–20:10 `failed` (pipeline tắt), từ 20:11 `success` lại, không cần can thiệp.
+- `PipelineErrors` không bắn trong drill (pipeline không chạy thì không tự đếm lỗi); `failed|error` trong 25 phút = 0.
+  Kịch bản `PipelineErrors` (contract 422) đã kiểm ở CP3 (evidence/cp3-lakehouse.txt, mục 2) và trong promtool test.
+
+### 1.4 Grafana (`grafana/grafana:12.1.1`, 127.0.0.1:28105) — dashboard `day28-overview`, 19 panel
+Ảnh: `evidence/cp6-grafana-overview.png` (Last 1 hour, chụp 20:13; thấy pipeline DOWN 19:55–20:11 trong "Trạng thái target theo job").
+Kiểm từng panel bằng chính truy vấn của panel qua `/api/v1/query` (19:54): **16/19 panel có dữ liệu**.
+- CÓ: Targets UP (8/10), Phiên bản Gold, Độ tươi Gold, CDC delay, Chi phí LLM 24h, Trạng thái target theo job,
+  Độ trễ p95 (đường LiteLLM), Token vào/ra, Chi phí LLM theo model, Ngân sách còn lại của virtual key,
+  Gọi tool theo tên (MCP), Tool bị từ chối theo vai trò, Bước pipeline theo kết quả, Gold version và CDC delay,
+  A2A tasks theo kết quả, Alert đang bắn.
+- TRỐNG (chờ Vai 3): Availability 1h, Chat theo kết quả (agent-api), Sandbox runs theo kết quả (sandbox-runner).
+
+### 1.5 Chi phí LLM (DB `litellm`, 2026-12-15 tới 19:53) — cho REPORT mục 8
+| virtual key | models | spend (USD) | max_budget |
+|---|---|---|---|
+| agent-api | llm | 0.000031 | 1.0 |
+| research-agent | llm | 0.003901 | 0.5 |
+| embedder | embed | 0.000000 | 0.1 |
+
+| model_group | số lần gọi | token vào | token ra | spend (USD) |
+|---|---|---|---|---|
+| llm (openai/gpt-4o-mini) | 21 | 17 449 | 2 190 | 0.003931 |
+| embed (vllm-embedding cục bộ) | 167 | 11 271 | 0 | 0 |
+
+### 1.6 Còn lại
+- 10/10 target, panel Availability/Chat/Sandbox, alert AvailabilityLow/LatencyP95High có dữ liệu thật: chờ `agent-api`, `sandbox-runner` (Vai 3).
+- Langfuse (trace `agent-chat` + span tool, trace LiteLLM): chờ `langfuse-web/worker`, `clickhouse`, `redis` (Vai 3);
+  sau đó bật callback Langfuse trong `litellm/config.yaml` (Vai 2).

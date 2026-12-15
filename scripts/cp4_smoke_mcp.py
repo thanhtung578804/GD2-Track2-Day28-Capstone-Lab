@@ -147,3 +147,4 @@ err, d, t = call(KNOW, "get_document", {"doc_id": "../../etc"}, "viewer")
 check("doc_id sai dạng -> lỗi tham số", err, t[:120])
 
 print(f"\n{sum(results)}/{len(results)} PASS")
+raise SystemExit(0 if results and all(results) else 1)  # để make test/CI thấy ca FAIL
