@@ -1,0 +1,55 @@
+# SLO và cảnh báo (Vai 2). Tên metric và nhãn lấy từ shared/metrics.py.
+groups:
+  - name: day28-slo-recording
+    rules:
+      # Tỷ lệ chat thành công trong 1 giờ; approval_required tính là thành công.
+      # Không có chat nào thì kết quả là NaN (không phải 0) để Grafana không hiện "0%" khi hệ nhàn rỗi.
+      - record: availability_1h
+        expr: |
+          sum(increase(day28_agent_chats_total{outcome!="error"}[1h]))
+            / sum(increase(day28_agent_chats_total[1h]))
+      - record: chats_1h
+        expr: sum(increase(day28_agent_chats_total[1h]))
+      - record: latency_p95_5m
+        expr: histogram_quantile(0.95, sum by (le) (rate(day28_agent_chat_seconds_bucket[5m])))
+      - record: chats_5m
+        expr: sum(increase(day28_agent_chats_total[5m]))
+
+  - name: day28-slo-alerts
+    rules:
+      - alert: AvailabilityLow
+        expr: availability_1h < 0.99 and chats_1h >= 10
+        for: 5m
+        labels: {severity: page}
+        annotations:
+          summary: "Tỷ lệ chat thành công 1h = {{ $value | humanizePercentage }} (< 99%)"
+
+      - alert: LatencyP95High
+        expr: latency_p95_5m > 20 and chats_5m >= 5
+        for: 5m
+        labels: {severity: page}
+        annotations:
+          summary: "p95 thời gian chat 5m = {{ $value | humanizeDuration }} (> 20s)"
+
+      # Nhịp tim: Airflow gọi bronze mỗi phút và bronze luôn đếm outcome="ok" kể cả khi changed=false.
+      # KHÔNG đo "thời gian từ lần publish Gold cuối": Gold chỉ đổi khi nguồn đổi, hệ nhàn rỗi sẽ báo sai.
+      # `or vector(0)`: pipeline chết (mất series) vẫn kích hoạt alert.
+      - alert: PipelineStalled
+        expr: (sum(increase(day28_pipeline_steps_total{step="bronze",outcome="ok"}[15m])) or vector(0)) < 1
+        for: 1m
+        labels: {severity: page}
+        annotations:
+          summary: "Bước bronze không chạy thành công lần nào trong 15 phút"
+
+      - alert: PipelineErrors
+        expr: sum by (step) (increase(day28_pipeline_steps_total{outcome=~"failed|error"}[10m])) > 0
+        labels: {severity: warn}
+        annotations:
+          summary: "Bước {{ $labels.step }} lỗi/bị contract chặn trong 10 phút"
+
+      - alert: ScrapeDown
+        expr: up == 0
+        for: 1m
+        labels: {severity: page}
+        annotations:
+          summary: "Không scrape được {{ $labels.job }} ({{ $labels.instance }})"
