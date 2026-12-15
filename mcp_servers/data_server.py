@@ -221,7 +221,9 @@ async def get_lineage(ctx: Context, limit: int = 10) -> dict:
         n = clamp_limit(limit, default=10, maximum=50)
         resp = await _pipeline_get("/lineage/events", {"limit": n})
         resp.raise_for_status()
-        return {"limit": n, "events": resp.json()}
+        data = resp.json()  # pipeline trả {"events": [...]}
+        events = data.get("events", []) if isinstance(data, dict) else data
+        return {"limit": n, "count": len(events), "events": events}
 
 
 init_metrics(SERVER, ["describe_dataset", "read_crm", "read_erp", "query_gold", "get_lineage"])
