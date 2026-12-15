@@ -1,0 +1,5 @@
+a2a-sdk[http-server]==1.4.1
+mcp==2.3.0
+httpx==0.29.0
+prometheus_client==0.26.0
+uvicorn==0.57.0

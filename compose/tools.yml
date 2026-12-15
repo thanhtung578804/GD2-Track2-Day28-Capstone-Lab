@@ -2,8 +2,9 @@
 # - mcp-data       (127.0.0.1:28112, mem_limit: 384m)  CRM/ERP (Postgres, role agent_app) + Gold/lineage (pipeline API)
 # - mcp-knowledge  (127.0.0.1:28113, mem_limit: 384m)  search_documents/get_document (Qdrant `docs`, lọc min_role trong filter)
 # - mcp-actions    (127.0.0.1:28114, mem_limit: 384m)  create_credit_request (idempotent)
-# Bổ sung sau: research-agent (28111, A2A).
-# Cả 3 server dùng chung image build từ mcp_servers/Dockerfile (context = gốc repo).
+# - research-agent (127.0.0.1:28111, mem_limit: 384m)  A2A (a2a-sdk), skill policy-research -> mcp-knowledge + LiteLLM `llm`
+# 3 MCP server dùng chung image build từ mcp_servers/Dockerfile; research-agent build từ research_agent/Dockerfile
+# (context = gốc repo cho cả hai, cần shared/).
 
 x-mcp-base: &mcp-base
   build:
@@ -78,3 +79,37 @@ services:
     ports:
       - "127.0.0.1:28114:8000"
     networks: [core-net, agents-net]
+
+  research-agent:
+    build:
+      context: .
+      dockerfile: research_agent/Dockerfile
+    image: vin-day28/research-agent:local
+    profiles: ["agents"]
+    mem_limit: 384m
+    restart: unless-stopped
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      JWT_SECRET: ${JWT_SECRET:?chạy make init-env}  # tự cấp JWT role=research (ttl 120s) để gọi mcp-knowledge
+      A2A_TOKEN: ${A2A_TOKEN:?chạy make init-env}    # bearer cho mọi POST; agent card công khai
+      A2A_PUBLIC_URL: http://research-agent:8000/
+      MCP_KNOWLEDGE_URL: http://mcp-knowledge:8000/mcp
+      LITELLM_URL: http://litellm:4000
+      # virtual key `research-agent` (litellm-init): chỉ model `llm`, max_budget 0.5 USD.
+      LITELLM_RESEARCH_KEY: sk-${LITELLM_RESEARCH_KEY:?chạy make init-env}
+    depends_on:
+      mcp-knowledge:
+        condition: service_healthy
+      litellm:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:28111:8000"
+    # agents-net: litellm, mcp-knowledge, agent-api (gọi A2A), Prometheus.
+    networks: [agents-net]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
