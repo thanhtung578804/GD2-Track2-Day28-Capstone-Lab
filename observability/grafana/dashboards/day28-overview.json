@@ -464,7 +464,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (model) (increase(litellm_spend_metric_total[5m]))",
+          "expr": "sum by (model) (increase(litellm_spend_metric_total{model!~\"MCP: .*\"}[5m]))",
           "legendFormat": "{{model}}"
         }
       ],
@@ -507,7 +507,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "max by (api_key_alias) (litellm_remaining_api_key_budget_metric)",
+          "expr": "max by (api_key_alias) (litellm_remaining_api_key_budget_metric{api_key_alias!=\"\"})",
           "legendFormat": "{{api_key_alias}}"
         }
       ],

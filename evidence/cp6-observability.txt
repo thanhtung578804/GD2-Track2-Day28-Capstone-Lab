@@ -63,7 +63,70 @@ Kiểm từng panel bằng chính truy vấn của panel qua `/api/v1/query` (19
 | llm (openai/gpt-4o-mini) | 21 | 17 449 | 2 190 | 0.003931 |
 | embed (vllm-embedding cục bộ) | 167 | 11 271 | 0 | 0 |
 
-### 1.6 Còn lại
+### 1.6 Còn lại (tại 20:13; xem Part 2)
 - 10/10 target, panel Availability/Chat/Sandbox, alert AvailabilityLow/LatencyP95High có dữ liệu thật: chờ `agent-api`, `sandbox-runner` (Vai 3).
 - Langfuse (trace `agent-chat` + span tool, trace LiteLLM): chờ `langfuse-web/worker`, `clickhouse`, `redis` (Vai 3);
   sau đó bật callback Langfuse trong `litellm/config.yaml` (Vai 2).
+
+## Part 2: Đo lại sau CP5 (agent-api + sandbox-runner từ PR #10)
+Timestamp (local): 2026-12-15 23:57 +07:00
+Commit nền: main 2e6b053 (sau PR #9 + PR #10). Build thêm `agent-api`, `sandbox-runner` (tuần tự), `up -d` 4 profile,
+`scripts/wait_for_services.py` -> `[up] Ready: 22 Compose services.` RAM container 8,50 / 11,68 GiB
+(agent-api 114 MiB, sandbox-runner 41 MiB). `seed-data` chạy lại nhưng dữ liệu giữ nguyên (220 khách, 2 200 đơn).
+
+### 2.1 Lưu lượng thật
+`python -X utf8 -B scripts/cp5_smoke.py` (23:52:13 -> 23:53:34, 81 s): **10/10 CP5 cases passed**, exit 0;
+`erp.credit_requests` 332 -> 333 (ca idempotent tạo đúng 1 yêu cầu).
+
+### 2.2 Kiểm tổng: `python -X utf8 -B scripts/cp6_check.py` (23:57) -> ĐẠT, exit 0
+```
+Target UP 10/10
+  alert AvailabilityLow / LatencyP95High / PipelineStalled / PipelineErrors / ScrapeDown   health=ok state=inactive
+  recor availability_1h / chats_1h / latency_p95_5m / chats_5m                            health=ok
+  availability_1h = 1        chats_1h = 15.12        latency_p95_5m = 6.562        chats_5m = 15.12
+  CÓ    Availability 1h                              :1
+  CÓ    Độ trễ p95: agent-api vs LiteLLM             :6.562 :4.377 :5.25
+  CÓ    Chat theo kết quả (/5m)                      outcome=ok:12.02 outcome=approval_required:3.005 outcome=error:0
+  CÓ    Sandbox runs theo kết quả (/15m)             outcome=ok:2.047 outcome=error:1.024 outcome=timeout:0
+  CÓ    Tool bị từ chối theo vai trò (/15m)          role=viewer,tool=read_erp:4.006 ...
+  TRỐNG Alert đang bắn
+Panel có dữ liệu 18/19; target DOWN 0; rule lỗi 0
+```
+- **Prometheus 10/10 UP** (trước 8/10). **18/19 panel có dữ liệu** (trước 16/19): thêm Availability 1h, Chat theo kết quả,
+  Sandbox runs. Panel "Alert đang bắn" trống là ĐÚNG (không alert nào bắn); ở Part 1 nó có dữ liệu vì `ScrapeDown` đang bắn
+  cho agent-api/sandbox-runner chưa tồn tại.
+- `AvailabilityLow` nay đủ ngưỡng lưu lượng (`chats_1h` = 15 >= 10) và vẫn `inactive` vì tỷ lệ thành công 100 %
+  (`approval_required` tính là thành công). `LatencyP95High` `inactive`: p95 6,56 s < 20 s.
+- Sandbox `outcome=error` = 1 là ca chủ ý của smoke (gọi mạng trong sandbox -> lỗi thật, container `network_mode: none`).
+- Kiểm chiều thất bại của script: bản sao tạm với `MIN_PANELS = 20` -> `KHÔNG ĐẠT`, exit 1.
+- Ảnh: `evidence/cp6-grafana-10of10.png` (Last 30 minutes, chụp 23:56): agent-api và sandbox-runner chuyển DOWN -> UP lúc ~23:51,
+  đợt chat 23:52–23:53 trên các panel Chat, p95, Token, Sandbox.
+
+### 2.3 Sửa 2 truy vấn panel (phát hiện khi đo lại)
+| Panel | Hiện tượng | Nguyên nhân | Sửa |
+|---|---|---|---|
+| Ngân sách còn lại của virtual key | 1 series không tên, giá trị `+Inf` | master key (không có `max_budget`) cũng có series; pipeline đang gọi `embed` bằng master key | lọc `{api_key_alias!=""}` |
+| Chi phí LLM theo model | 8 series `MCP: mcp_data-read_crm`… luôn = 0 | LiteLLM v1.111 ghi mỗi lần gọi tool qua `/mcp/` thành 1 "model" | lọc `{model!~"MCP: .*"}` |
+Grafana tự nạp lại file (provisioning, dashboard version 3); kiểm lại: còn đúng 3 key `agent-api, embedder, research-agent`
+và 2 model `embed, gpt-4o-mini`.
+
+### 2.4 Chi phí LLM (DB `litellm`, tới 23:56) — cho REPORT mục 8
+| virtual key | model | số lần gọi | token vào | token ra | TB vào/ra mỗi lần | spend (USD) | khoảng |
+|---|---|---|---|---|---|---|---|
+| agent-api | llm | 37 | 86 921 | 2 813 | 2 349 / 76 | 0.009148 | 16:59–23:53 |
+| research-agent | llm | 26 | 23 925 | 3 024 | 920 / 116 | 0.005403 | 17:27–23:53 |
+| embedder | embed | 225 | 6 761 | 0 | 30 / 0 | 0 | 16:54–23:53 |
+| (master key) | embed | 5 | 5 007 | 0 | 1 001 / 0 | 0 | 16:54–19:36 |
+| agent-api / (master) / embedder | gọi MCP qua gateway | 39 / 9 / 1 | 0 | 0 | | 0 | |
+**Tổng 0.014552 USD.** Một lần `cp5_smoke.py` (10 ca) ~ 0.0091 USD phía agent-api (36 lần gọi `llm`) + vài lần research-agent.
+Prompt của agent-api lớn (~2 350 token vào) vì kèm định nghĩa tool. 5 lần gọi `embed` bằng master key (16:54–19:36) là pipeline
+`docs_embed`: bằng chứng cho đề nghị Vai 1 đổi sang key `embedder`.
+
+### 2.5 CP4 x CP5: quyền ở backend — `python -X utf8 -B scripts/cp4_backend_authz.py` (23:57) -> 8/8 PASS, exit 0
+viewer `read_erp` -> 403, viewer `create_credit_request` -> 403, viewer `read_crm`/`search_documents` -> 200,
+analyst `read_erp`/`query_gold` -> 200, tool lạ -> 404, không token -> 401.
+
+### 2.6 Còn lại
+- Langfuse (trace `agent-chat` + span tool, trace LiteLLM): chưa có `langfuse-web/worker`, `clickhouse`, `redis` (Vai 3);
+  sau đó bật callback Langfuse trong `litellm/config.yaml` (Vai 2). RAM còn ~3,2 GiB cho cụm này.
+- `AvailabilityLow`/`LatencyP95High` mới kiểm chiều không báo với dữ liệu thật; chiều báo đã kiểm bằng promtool (AvailabilityLow).
