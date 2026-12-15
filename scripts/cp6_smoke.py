@@ -25,7 +25,8 @@ def verify_traces(session, token, expected_turns, marker):
     headers = {"Authorization": f"Basic {credentials}"}
     ignored_keys = {"LANGFUSE_PUBLIC_KEY", "LLM_MODEL"}
     sensitive = [value for name, value in (ENV | MODEL_ENV).items() if name not in ignored_keys and len(value) >= 24]
-    sensitive.extend((marker, token, credentials))
+    sensitive.extend(value for value in (marker, token, credentials) if value)
+    user = session.split(":", 1)[0]
     query = urlencode({"sessionId": session})
     deadline = time.monotonic() + 75
     while time.monotonic() < deadline:
@@ -45,7 +46,7 @@ def verify_traces(session, token, expected_turns, marker):
         raise AssertionError("Langfuse did not ingest the expected traces and observations in 75 seconds")
 
     for detail, expected in zip(details, expected_turns, strict=True):
-        assert detail["name"] == "agent-chat" and detail["sessionId"] == session and detail["userId"] == "viewer"
+        assert detail["name"] == "agent-chat" and detail["sessionId"] == session and detail["userId"] == user
         spans = detail["observations"]
         root, = (item for item in spans if item["name"] == "agent-chat")
         chat_span, = (item for item in spans if item["name"] == "CHAT")
