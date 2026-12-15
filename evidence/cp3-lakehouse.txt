@@ -1,0 +1,45 @@
+# CP3 · Lakehouse + Airflow Evidence (Vai 1 — Thanh Tùng)
+
+Timestamp (local): 2026-12-15 17:30 +07:00
+Branch: feat/data-lakehouse
+
+## Components Delivered
+- `data_gen/seed.py` (`seed-data` one-shot service): idempotent auto-seeder for blank machines (`make up`), skips safely when `crm.accounts` already has rows.
+- `contracts/silver_contract.yaml`: 18 ODCS SQL checks across `silver_accounts` (8), `silver_orders` (5), `silver_credit_requests` (5).
+- `pipeline/` (`Dockerfile`, `requirements.txt`, `storage.py`, `app.py`, port `127.0.0.1:28116` -> `8000`):
+  - 9 steps (`bronze`, `silver`, `contract`, `gold`, `publish`, `docs_bronze`, `docs_silver`, `docs_contract`, `docs_embed`)
+  - Read APIs (`/publication`, `/facts/{id}`, `/gold/region_summary`, `/tables`, `/lineage/events`, `/health`, `/metrics`), pinning both `/facts/{id}` and `/gold/region_summary` to published manifest versions.
+  - Definition of `confirmed_total_vnd`: `SUM(amount_vnd) WHERE status IN ('confirmed', 'paid')` (consistent across Gold, `serving.account_features`, and manifest).
+- `airflow/dags/`: `cdc_pipeline` (`* * * * *`, `max_active_runs=1`, `ShortCircuitOperator`, HTTP 422 -> `AirflowFailException` with zero retries) and `docs_pipeline` (`*/10 * * * *`).
+- Containers healthy: `vin-day28-pipeline-1` (`healthy`), `vin-day28-airflow-webserver-1` (`healthy`, `127.0.0.1:28102`), `vin-day28-airflow-scheduler-1` (`healthy`, `0` DAG import errors), `vin-day28-seed-data-1` (`Exited (0)`).
+
+## Self-Checks Verified (guides/PHASES.md CP3)
+1. **CDC Update -> Gold version increments**:
+   - Updated `C-1001` `credit_vnd`: `280000000` -> `300000000`.
+   - Pipeline ran `bronze -> silver -> contract -> gold -> publish`: `gold_version` incremented `0 -> 1`, `GET /facts/C-1001` returned `credit_vnd=300000000, gold_version=1`.
+2. **Contract Violation (422) -> `silver_to_gold=upstream_failed` -> Gold Unchanged -> Recover**:
+   - Updated `C-1001` `credit_vnd = 999000000` (exceeds `sme` cap `400000000`).
+   - Triggered Airflow `cdc_pipeline` (`cp3-test-422`):
+     - `cdc_to_bronze`: `success` (try 1)
+     - `bronze_to_silver`: `success` (try 1)
+     - `contract_check`: `failed` (try 1, **NO retry**)
+     - `silver_to_gold`: `upstream_failed` (try 0)
+     - `publish`: `upstream_failed` (try 0)
+   - `GET /publication` remained unchanged at `gold_version=4`; report & quarantine objects written to MinIO `lake`.
+   - Restored `C-1001` `credit_vnd = 280000000` -> scheduled 1-minute Airflow run automatically processed CDC and incremented `gold_version` to `5`; `GET /facts/C-1001` returned `credit_vnd=280000000, gold_version=5`.
+3. **Delete Propagation**:
+   - Inserted `C-9999` -> appeared at `gold_version=3`.
+   - Deleted `C-9999` -> `GET /facts/C-9999` returned `HTTP 404` and `serving.account_features` returned to `220` rows.
+4. **Replay & Seed Idempotency**:
+   - Re-ran `POST /steps/bronze` with no new events -> `{"changed":false,"rows":0,"quarantined":0}`, `bronze/cdc` row count unchanged.
+   - Re-ran `seed-data` -> `[seed-data] crm.accounts already has 220 rows; skipping (idempotent)`, exited `0`.
+5. **3-Tier SQL Consistency (`C-1001`) & MinIO Prefixes**:
+   - `GET /facts/C-1001`: `credit=280000000`, `confirmed_order_count=16`, `confirmed_total_vnd=1418000000`, `open_credit_requests=0`, `gold_version=5`
+   - `serving.account_features`: `16`, `1418000000`, `gold_version=5`
+   - Direct SQL `erp.orders` (`status IN ('confirmed','paid')`): `16`, `1418000000`
+   - `GET /gold/region_summary`: `gold_version=5`, `8` regions
+   - MinIO `lake` prefixes populated: `bronze/`, `silver/`, `gold/`, `manifests/`, `lineage/`, `contracts/`, `quarantine/`
+   - Total RAM of all 8 running Vai 1 containers (`docker stats --no-stream`): ~3.67 GiB
+6. **Docs Steps & Pending `docs_embed`**:
+   - `docs_bronze -> docs_silver -> docs_contract` processed `43` docs into Delta `silver/documents`.
+   - Note: `docs_embed` + Qdrant semantic search check #5 awaits Vai 2 adding `litellm` service (alias `embed`) to `compose/core.yml`.
