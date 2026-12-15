@@ -22,6 +22,7 @@ from psycopg.conninfo import make_conninfo
 from pydantic import BaseModel, Field, StringConstraints
 
 from agent_api.backends import Backends, Caller, ToolError
+from agent_api.tracing import langfuse_tracer, observation, record_outcome, trace_attributes
 from agent_api.workflow import SYSTEM_PROMPT, build_agent, report_denial, response_messages
 from shared.auth import AuthError, ForbiddenError, TOOL_ROLES, bearer_token, can_use_tool, issue, verify
 from shared.metrics import AGENT_CHAT_SECONDS, AGENT_CHATS_TOTAL, CHAT_OUTCOMES
@@ -104,11 +105,13 @@ class SandboxProbe(BaseModel):
 async def lifespan(app: FastAPI):
     app.state.passwords = {name: os.environ[f"{name.upper()}_PASSWORD"].encode() for name in ("analyst", "viewer")}
     app.state.dsn = make_conninfo(connect_timeout=5)
-    async with AsyncPostgresSaver.from_conn_string(app.state.dsn) as saver, httpx.AsyncClient(timeout=35) as http:
-        await saver.setup()
-        app.state.saver = saver
-        app.state.backends = Backends(http)
-        yield
+    with langfuse_tracer() as tracer:
+        async with AsyncPostgresSaver.from_conn_string(app.state.dsn) as saver, httpx.AsyncClient(timeout=35) as http:
+            await saver.setup()
+            app.state.saver = saver
+            app.state.backends = Backends(http)
+            app.state.tracer = tracer
+            yield
 
 
 app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
@@ -204,53 +207,61 @@ async def run_chat(
     state = request.app.state
     config = thread_config(caller, thread_id)
     key = config["configurable"]["thread_id"]
-    try:
-        async with lock_thread(state.dsn, key):
-            if approve is not None:
-                checkpoint = await state.saver.aget_tuple(config)
-                if checkpoint is None:
-                    raise HTTPException(404, "Không tìm thấy hội thoại")
-                messages = checkpoint.checkpoint["channel_values"].get("messages", [])
-                message = next((msg.text for msg in reversed(messages) if isinstance(msg, HumanMessage)), "")
-            tools = await state.backends.tools(caller)
-            graph, model = build_agent(state.backends, tools, caller, key, message or "", state.saver)
-            snapshot = await graph.aget_state(config)
-            if approve is not None:
-                if len(snapshot.interrupts) != 1:
-                    raise HTTPException(409, "Không có một yêu cầu duy nhất chờ duyệt")
-                input_data = Command(resume={"approved": approve, "by": caller.sub})
-            else:
-                if snapshot.interrupts:
-                    raise HTTPException(409, "Hội thoại đang có yêu cầu chờ duyệt")
-                input_data = {"messages": [HumanMessage(content=message)]}
+    attributes = trace_attributes(caller.sub, key, caller.role)
+    attributes["langfuse.trace.metadata.operation"] = "chat" if approve is None else "resume"
+    with (
+        observation(state.tracer, "agent-chat", "agent", attributes) as trace,
+        observation(state.tracer, "CHAT", "chain", attributes) as span,
+    ):
+        try:
+            async with lock_thread(state.dsn, key):
+                if approve is not None:
+                    checkpoint = await state.saver.aget_tuple(config)
+                    if checkpoint is None:
+                        raise HTTPException(404, "Không tìm thấy hội thoại")
+                    messages = checkpoint.checkpoint["channel_values"].get("messages", [])
+                    message = next((msg.text for msg in reversed(messages) if isinstance(msg, HumanMessage)), "")
+                tools = await state.backends.tools(caller)
+                graph, model = build_agent(state.backends, tools, caller, key, message or "", state.saver, state.tracer)
+                snapshot = await graph.aget_state(config)
+                if approve is not None:
+                    if len(snapshot.interrupts) != 1:
+                        raise HTTPException(409, "Không có một yêu cầu duy nhất chờ duyệt")
+                    input_data = Command(resume={"approved": approve, "by": caller.sub})
+                else:
+                    if snapshot.interrupts:
+                        raise HTTPException(409, "Hội thoại đang có yêu cầu chờ duyệt")
+                    input_data = {"messages": [HumanMessage(content=message)]}
 
-            result = await graph.ainvoke(input_data, config)
-            messages = result["messages"]
-            answer, calls, denied = response_messages(messages)
-            if pending := result.get("__interrupt__"):
-                approval = Approval.model_validate(pending[0].value)
-                outcome = "approval_required"
-                return ChatResult(
-                    thread_id=thread_id, status="approval_required", answer=approval.message,
-                    tool_calls=calls, denied_tools=denied, interrupt=approval,
-                )
-            if not answer:
-                summary = await model.ainvoke([
-                    SystemMessage(content=SYSTEM_PROMPT), *messages,
-                    HumanMessage(content="Tổng hợp câu trả lời từ kết quả hiện có, bằng văn bản, không gọi thêm công cụ."),
-                ])
-                answer = summary.text.strip() or "Mô hình chưa trả lời được. Vui lòng thử lại."
-                await graph.aupdate_state(config, {"messages": [AIMessage(content=answer)]}, as_node="model")
-            outcome = "ok"
-            return ChatResult(thread_id=thread_id, answer=answer, tool_calls=calls, denied_tools=denied)
-    except HTTPException:
-        raise
-    except Exception as error:
-        LOG.warning("Agent request failed (%s)", type(error).__name__)
-        raise HTTPException(502, "Agent không hoàn thành lượt này") from None
-    finally:
-        CHAT_COUNT.labels(outcome).inc()
-        CHAT_DURATION.observe(time.monotonic() - start)
+                result = await graph.ainvoke(input_data, config)
+                messages = result["messages"]
+                answer, calls, denied = response_messages(messages)
+                if pending := result.get("__interrupt__"):
+                    approval = Approval.model_validate(pending[0].value)
+                    outcome = "approval_required"
+                    return ChatResult(
+                        thread_id=thread_id, status="approval_required", answer=approval.message,
+                        tool_calls=calls, denied_tools=denied, interrupt=approval,
+                    )
+                if not answer:
+                    summary = await model.ainvoke([
+                        SystemMessage(content=SYSTEM_PROMPT), *messages,
+                        HumanMessage(content="Tổng hợp câu trả lời từ kết quả hiện có, bằng văn bản, không gọi thêm công cụ."),
+                    ])
+                    answer = summary.text.strip() or "Mô hình chưa trả lời được. Vui lòng thử lại."
+                    await graph.aupdate_state(config, {"messages": [AIMessage(content=answer)]}, as_node="model")
+                outcome = "ok"
+                return ChatResult(thread_id=thread_id, answer=answer, tool_calls=calls, denied_tools=denied)
+        except HTTPException:
+            raise
+        except Exception as error:
+            LOG.warning("Agent request failed (%s)", type(error).__name__)
+            raise HTTPException(502, "Agent không hoàn thành lượt này") from None
+        finally:
+            record_outcome(trace, outcome)
+            record_outcome(span, outcome)
+            CHAT_COUNT.labels(outcome).inc()
+            CHAT_DURATION.observe(time.monotonic() - start)
 
 
 @app.post("/tools/call")

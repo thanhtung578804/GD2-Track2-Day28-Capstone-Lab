@@ -12,6 +12,7 @@ import httpx
 from a2a.client import ClientConfig, create_client
 from a2a.types import Message, Part, Role, SendMessageRequest, TaskState
 from google.protobuf.json_format import MessageToDict
+from opentelemetry.trace.propagation.tracecontext import TraceContextTextMapPropagator
 
 from shared.auth import TOOL_ROLES
 
@@ -30,7 +31,9 @@ class Caller:
     trace_id: str
 
     def trace_header(self) -> dict[str, str]:
-        return {"traceparent": f"00-{self.trace_id}-{secrets.token_hex(8)}-01"}
+        headers: dict[str, str] = {}
+        TraceContextTextMapPropagator().inject(headers)
+        return headers or {"traceparent": f"00-{self.trace_id}-{secrets.token_hex(8)}-01"}
 
 
 @dataclass(frozen=True)
