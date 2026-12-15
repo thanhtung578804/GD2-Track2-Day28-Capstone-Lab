@@ -67,3 +67,11 @@ Tài liệu này chốt các hợp đồng dùng chung giữa 3 thành viên tr�
 - **`.env`**: tự sinh bởi `scripts/init_env.py` từ [.env.example](../.env.example) với secret ngẫu nhiên >= 24 ký tự (32 hex chars), quyền `600` trên POSIX, nằm trong `.gitignore` (tuyệt đối không commit).
 - **`.llm.env`**: mỗi máy/nhóm tự tạo thủ công từ [.llm.env.example](../.llm.env.example), chứa `LLM_API_KEY` và `LLM_MODEL` của nhà cung cấp nhóm chọn (OpenRouter/OpenAI/Anthropic...), **bật giới hạn chi tiêu** (~5 USD), quyền `600` trên POSIX, nằm trong `.gitignore`.
 - Mọi service không đọc `.llm.env` trực tiếp; **chỉ `litellm`** đọc `LLM_API_KEY` và `LLM_MODEL` để giảng viên có thể thay key/model của mình khi chấm.
+
+## 7. Quy ước cổng nội bộ & quan sát (Vai 2 đề xuất, CP1/CP6)
+
+- **Cổng trong container**: mọi service tự build (`agent-api`, `pipeline`, `sandbox-runner`, 3 MCP server, `research-agent`) nghe **`8000`**; compose map ra host `127.0.0.1:281xx:8000`. LiteLLM nghe `4000`, Qdrant `6333`.
+- **`/metrics` và `/health` không cần token** (chỉ trong mạng compose + `127.0.0.1`), để Prometheus scrape được. Riêng Qdrant bật API key: Prometheus gửi `Authorization: Bearer <QDRANT_API_KEY>`.
+- **Mạng của Prometheus**: `obs-net`, `core-net`, `agents-net`, `sandbox-net`. Service nào có `/metrics` thì nằm trên ít nhất một trong các mạng này.
+- **Khởi tạo nhãn counter**: service nên gọi `.labels(...).inc(0)` cho các tổ hợp nhãn chính lúc khởi động, để panel Grafana có series ngay (không "No data").
+- Tên metric và giá trị nhãn: [shared/metrics.py](../shared/metrics.py). SLO: [observability/prometheus/slo.yaml](../observability/prometheus/slo.yaml) (có unit test promtool).

@@ -37,9 +37,7 @@ pull:
 	$(PYTHON) scripts/pull_images.py --profile $(PROFILE)
 
 models:
-	@mkdir -p models
-	@echo "[models] Thu muc ./models da san sang."
-	@echo "[models] TODO (CP1 · Vai 2): Bo sung script tai paraphrase-multilingual-MiniLM-L12-v2 (384d) vao ./models."
+	$(PYTHON) embedding/download_model.py
 
 up: init-env
 	@test -f .llm.env || (echo "ERROR: Thieu .llm.env (copy .llm.env.example -> .llm.env va dien LLM_API_KEY, LLM_MODEL)" && exit 1)
