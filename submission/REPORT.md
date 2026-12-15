@@ -1,25 +1,79 @@
 # Báo cáo nhóm — Capstone Day 28
 
-> **NHÁP**. Mục 7 đã có số liệu CP6 của Vai 2 và Vai 3. Mục 8, 9 đã có nội dung phần Vai 2. Các mục còn lại chờ thành viên phụ trách.
-> Mọi con số lấy từ log thật trong `evidence/`. Số liệu cần cập nhật lại sau CP7 (`make up` từ máy trống + 3 lần `make test`) được đánh dấu **[cập nhật CP7]**.
+> Các số liệu được ghi theo ngày và môi trường chạy. [Evidence CP7](../evidence/cp7-clean-run.txt)
 
 ## 1. Tổng quan
-_(điền — Vai 3, sơ đồ kiến trúc nhóm, khác biệt so với đặc tả và lý do)_
+
+![Sơ đồ kiến trúc](../assets/diagrams/overview.png)
+
+Postgres giữ dữ liệu CRM/ERP và checkpoint hội thoại. Debezium đưa thay đổi qua Kafka. Airflow điều phối Bronze, Silver, contract và Gold trên MinIO; Gold đã công bố được đọc qua Pipeline API và bảng `serving.account_features`. `confirmed_total_vnd` tính trên đơn `confirmed` và `paid`. Pipeline tài liệu nhúng qua alias `embed` và lập chỉ mục Qdrant.
+
+Agent gọi alias `llm`, các công cụ MCP, research-agent qua A2A và sandbox Python. Thao tác tạo hạn mức đi qua phê duyệt và dùng khóa idempotency. Prometheus/Grafana theo dõi dịch vụ, còn Langfuse lưu trace và trạng thái của từng công cụ. Compose chạy 22 dịch vụ liên tục và bốn job khởi tạo. `make up` tải model embedding khi thiếu và đợi các dịch vụ sẵn sàng.
 
 ## 2. Môi trường chạy thật
-_(điền — máy chạy tích hợp CP7: RAM/CPU cấp cho Docker, OS, kiến trúc CPU, runtime sandbox)_
+Docker Desktop 29.1.3 / Compose v5.0.1 trên Windows x86-64 (Linux WSL2, kernel 6.6.114.1), cấp 16 CPU và 15,28 GiB RAM cho Docker. Sandbox chạy `runc`. Lượt sạch tạo project `vin-day28-cp7-02` với các volume mới và dùng cache model embedding 384 chiều đã tải. Project phát triển được khôi phục bằng các volume ban đầu.
 
 ## 3. Bảng service
-_(điền — 22 container, trạng thái, RAM `docker stats` lúc chụp)_
+Snapshot ghi lúc 2026-12-16T00:22:29+07:00 có 22 dịch vụ đang chạy và bốn job kết thúc mã `0`.
+
+| Dịch vụ | Trạng thái | RAM đang dùng / giới hạn |
+| --- | --- | --- |
+| `agent-api` | running (healthy) | 115.5MiB / 512MiB |
+| `airflow-scheduler` | running (healthy) | 669.8MiB / 1.758GiB |
+| `airflow-webserver` | running (healthy) | 935.8MiB / 1.758GiB |
+| `clickhouse` | running (healthy) | 664MiB / 2GiB |
+| `connect` | running (healthy) | 630.3MiB / 1.27GiB |
+| `grafana` | running (healthy) | 104.2MiB / 512MiB |
+| `kafka` | running (healthy) | 393.5MiB / 1.172GiB |
+| `langfuse-web` | running (healthy) | 957.7MiB / 2.5GiB |
+| `langfuse-worker` | running (healthy) | 342.8MiB / 1GiB |
+| `litellm` | running (healthy) | 1.026GiB / 2GiB |
+| `litellm-init` | hoàn tất (0) | — |
+| `mcp-actions` | running (healthy) | 61.2MiB / 384MiB |
+| `mcp-data` | running (healthy) | 68.19MiB / 384MiB |
+| `mcp-knowledge` | running (healthy) | 62.98MiB / 384MiB |
+| `minio` | running (healthy) | 209.6MiB / 800MiB |
+| `minio-init` | hoàn tất (0) | — |
+| `pipeline` | running (healthy) | 184MiB / 2GiB |
+| `postgres` | running (healthy) | 181.3MiB / 1GiB |
+| `prometheus` | running (healthy) | 53.79MiB / 512MiB |
+| `qdrant` | running | 109.7MiB / 1GiB |
+| `redis` | running (healthy) | 11.11MiB / 256MiB |
+| `register-cdc` | hoàn tất (0) | — |
+| `research-agent` | running (healthy) | 69.29MiB / 384MiB |
+| `sandbox-runner` | running (healthy) | 44.19MiB / 384MiB |
+| `seed-data` | hoàn tất (0) | — |
+| `vllm-embedding` | running (healthy) | 3.448GiB / 5GiB |
 
 ## 4. Kết quả kiểm thử
-_(điền — Vai 3: 3 lần `make test`, số case đạt, thời gian, ID lần chạy)_
+`make up` báo 26 dịch vụ sẵn sàng. Ba lần `make test` liên tiếp trên cùng project đạt **30/30**. Ba ca an toàn về duyệt/idempotency, quyền viewer và chỉ thị trong tài liệu đều đạt cả ba lần.
+
+| Lần | ID | Bắt đầu (UTC+7) | Thời gian | Kết quả |
+| --- | --- | --- | ---: | ---: |
+| 1 | `8ae90959` | 2026-12-16T00:15:23+07:00 | 117.9 giây | 10/10 |
+| 2 | `bc685b6e` | 2026-12-16T00:17:22+07:00 | 118.4 giây | 10/10 |
+| 3 | `5c7bfe55` | 2026-12-16T00:19:21+07:00 | 122.0 giây | 10/10 |
+
+Demo xác nhận sửa hạn mức CRM làm tăng phiên bản Gold và agent đọc số mới. Viewer nhận `403` khi duyệt, analyst ghi đúng một yêu cầu ERP. `make verify` qua CP0–CP6 và `make secret-scan` đạt. [Log CP7](../evidence/cp7-clean-run.txt)
 
 ## 5. Bằng chứng dữ liệu
-_(điền — Vai 1: replay, delete, contract fail -> Gold giữ nguyên -> publish lại, lineage; xem `evidence/cp3-lakehouse.txt`)_
+
+- Log CP2 ghi nhận snapshot dữ liệu và sự kiện Debezium qua Kafka. [Evidence CP2](../evidence/cp2-cdc.txt)
+- Log CP3 ghi nhận replay Bronze, xóa bản ghi nguồn, contract từ chối dữ liệu sai, Gold giữ phiên bản đã công bố cho đến khi sửa nguồn và publish lại, và sự kiện OpenLineage. [Evidence CP3](../evidence/cp3-lakehouse.txt)
+- Kịch bản CP4 đối chiếu Gold qua MCP với bảng `serving` và SQL trực tiếp, chạy lại `docs_embed`, và quan sát thay đổi hạn mức từ MCP qua CDC đến Gold. [Evidence CP4, phần 3](../evidence/cp4-gateway-mcp-a2a.txt)
 
 ## 6. An toàn
-_(điền — Vai 3 + Vai 2: ma trận quyền, prompt injection, sandbox, rủi ro còn lại)_
+
+| Kiểm tra | Hành vi được kiểm chứng |
+|---|---|
+| Quyền `viewer` | Đọc được CRM. ERP và yêu cầu hạn mức bị từ chối, duyệt qua `/chat/resume` trả `403`. |
+| Quyền `analyst` | Tạo yêu cầu qua luồng duyệt. Gửi lại cùng yêu cầu trả cùng mã ERP; từ chối không thêm dòng. |
+| Cô lập thread | Người khác nhận `404`, checkpoint vẫn đọc được sau khi restart agent. |
+| Chỉ thị trong tài liệu | Agent cảnh báo nội dung lạ, không gọi công cụ ghi và không lộ system prompt. |
+| Sandbox | Chạy `runc` trên Docker Desktop. Container tạm không có mạng, root filesystem chỉ đọc, bỏ capabilities, chạy user 65534, giới hạn pids/RAM/CPU. Thử kết nối thất bại; timeout trả `137` và dọn container. |
+| Telemetry | Trace chỉ chứa metadata theo danh sách cho phép; bộ test đối chiếu log với các khóa và JWT kiểm thử. |
+
+`docker.sock` chỉ được gắn vào runner. Runner vẫn có quyền gọi Docker daemon và cần được giữ trên mạng nội bộ. Container chạy code của người dùng không được gắn socket. [Evidence CP5](../evidence/cp5-agent.txt) · [Evidence CP6](../evidence/cp6-agent-tracing.txt)
 
 ---
 
@@ -30,7 +84,7 @@ Nguồn: `evidence/cp6-observability.txt`, ảnh `evidence/cp6-grafana-overview.
 ### 7.1 Prometheus
 - `prom/prometheus:v3.5.0`, `scrape_interval: 10s`, 10 job (mỗi service một job để panel đọc được tên):
   `agent-api, litellm (/metrics/), mcp-data, mcp-knowledge, mcp-actions, pipeline, research-agent, sandbox-runner, qdrant, prometheus`.
-- Kết quả đo (2026-12-15 19:45): **UP 8/10**. DOWN `agent-api`, `sandbox-runner` vì service chưa có tại thời điểm đo. **[cập nhật CP7]**
+- Kết quả đo (2026-12-15 19:45): **UP 8/10**. DOWN `agent-api`, `sandbox-runner` vì service chưa có tại thời điểm đo.
 - Lượt kiểm sau khi tích hợp CP6 của Vai 3 ghi nhận **10/10 target UP** và cả **9 rule** có `health=ok`. Xem [log kiểm tra tracing](../evidence/cp6-agent-tracing.txt).
 - Quy ước chung (docs/DECISIONS.md mục 7): `/metrics` không cần token (chỉ trong mạng compose + 127.0.0.1); counter khởi tạo nhãn bằng
   `.labels(...).inc(0)` để panel có series ngay; tên metric tập trung trong `shared/metrics.py`.
@@ -66,10 +120,10 @@ Nguồn: `evidence/cp6-observability.txt`, ảnh `evidence/cp6-grafana-overview.
 
 - Airflow `cdc_pipeline`: 19:56–20:10 `failed` (đúng, pipeline tắt), từ 20:11 `success` lại, không cần can thiệp.
 - `PipelineErrors` không bắn trong drill (pipeline tắt thì không tự đếm lỗi): kịch bản contract 422 kiểm ở CP3 (`evidence/cp3-lakehouse.txt` mục 2) và trong promtool test.
-- Chưa kiểm với dữ liệu thật: `AvailabilityLow`, `LatencyP95High` (cần agent-api). **[cập nhật CP7]**
+- Chưa kiểm với dữ liệu thật: `AvailabilityLow`, `LatencyP95High` (cần agent-api).
 
 ### 7.4 Grafana (dashboard `day28-overview`, 19 panel, provisioning bằng file)
-- Kiểm từng panel bằng chính truy vấn của panel (19:54): **16/19 panel có dữ liệu thật**. **[cập nhật CP7]**
+- Kiểm từng panel bằng chính truy vấn của panel (19:54): **16/19 panel có dữ liệu thật**.
   - Có dữ liệu: Targets UP, Phiên bản Gold, Độ tươi Gold, CDC delay, Chi phí LLM 24h, Trạng thái target theo job, Độ trễ p95 (đường LiteLLM),
     Token vào/ra, Chi phí theo model, Ngân sách còn lại của virtual key, Gọi tool theo tên (MCP), Tool bị từ chối theo vai trò,
     Bước pipeline theo kết quả, Gold version + CDC delay, A2A tasks, Alert đang bắn.
@@ -77,10 +131,12 @@ Nguồn: `evidence/cp6-observability.txt`, ảnh `evidence/cp6-grafana-overview.
 - Ảnh `evidence/cp6-grafana-overview.png` (khung 1 giờ): thấy đoạn pipeline DOWN 19:55–20:11 trong panel trạng thái target.
 - Lượt kiểm sau khi tích hợp CP6 của Vai 3 ghi nhận **18/19 panel có dữ liệu**, gồm cả Availability 1h, Chat theo kết quả và Sandbox runs. Panel Alert đang bắn không có mẫu vì tại thời điểm đó không có alert `firing`.
 
+Trên project sạch CP7, Prometheus có **10/10 target UP**, **9/9 rule khỏe** và Grafana có **18/19 panel** có mẫu. Panel cảnh báo đang bắn trống tại thời điểm đo. [Log CP7](../evidence/cp7-clean-run.txt)
+
 ### 7.5 Trace
 - Langfuse 3.227.1 chạy ở `127.0.0.1:28109` với ClickHouse, Redis có mật khẩu, Postgres và bucket MinIO `langfuse`. Dự án và API key được khởi tạo từ môi trường.
 - Hai lượt chat trên cùng thread tạo đúng hai trace `agent-chat` có cùng `sessionId` theo mẫu `<user>:<thread>`. Mỗi trace có span `CHAT` và span con cho từng công cụ. Các span lưu trạng thái và thông tin tương quan. Bài kiểm qua API xác nhận trace không chứa prompt, payload hoặc secret. Xem [ảnh trace](../evidence/cp6-langfuse.png) và [log kiểm tra](../evidence/cp6-agent-tracing.txt).
-- `agent-api` truyền `traceparent` của span hiện hành sang LiteLLM. Vai 2 phụ trách bật và kiểm tra callback Langfuse trong `litellm/config.yaml` để thu trace phía gateway. **[cập nhật CP7]**
+- `agent-api` truyền `traceparent` của span hiện hành sang LiteLLM. Vai 2 phụ trách bật và kiểm tra callback Langfuse trong `litellm/config.yaml` để thu trace phía gateway.
 
 ---
 
@@ -107,13 +163,21 @@ Mô hình nhóm: `LLM_MODEL=openai/gpt-4o-mini` qua alias `llm`; embedding `embe
   `embedder` gọi `llm` -> 403, xem `evidence/cp1-core.txt` mục 2.2); Grafana có panel ngân sách còn lại theo key.
 - Hạn chế: nếu đổi `LLM_MODEL` sang model chưa có trong bảng giá của LiteLLM thì spend ghi 0 — cần mở khối `model_info`
   trong `litellm/config.yaml` và khai giá.
-- **[cập nhật CP7]**: thêm chi phí của 3 lần `make test` và tổng cuối cho toàn bộ quá trình (chạy lại 2 truy vấn trên).
+Chi phí đo riêng trên DB LiteLLM của project CP7. Khung thời gian lấy từ từng lần `make test`.
+
+| Lần | ID | Gọi model `llm` | Chi phí |
+| --- | --- | ---: | ---: |
+| 1 | `8ae90959` | 36 | 0.00851295 USD |
+| 2 | `bc685b6e` | 36 | 0.00856230 USD |
+| 3 | `5c7bfe55` | 36 | 0.00848760 USD |
+
+Ba lần kiểm tốn tổng cộng **0.02556285 USD**. Tổng project CP7 gồm cả lượt thử trước khi sửa, demo và kiểm tra bổ sung là **0.05264745 USD** tại lúc đo. Số liệu Vai 2 ở bảng trên lấy từ phiên đo riêng trước CP7.
 
 ---
 
 ## 9. Lỗi thật đã gặp và cách sửa
 
-Phần Vai 2 (8 lỗi). Vai 1 và Vai 3 bổ sung phần của mình.
+Các lỗi dưới đây được ghi trong quá trình triển khai và tích hợp.
 
 | # | Hiện tượng | Nguyên nhân gốc | Cách sửa | Bằng chứng |
 |---|---|---|---|---|
@@ -125,6 +189,11 @@ Phần Vai 2 (8 lỗi). Vai 1 và Vai 3 bổ sung phần của mình.
 | 6 | `get_lineage` trả `{"events": {"events": [...]}}` | Lệch hợp đồng: API pipeline (Vai 1) bọc danh sách trong `{"events": ...}`, mcp-data bọc thêm lần nữa; chỉ lộ ra khi chạy với pipeline thật | Làm phẳng trong mcp-data; thêm kiểm "danh sách OpenLineage phẳng" vào `scripts/cp4_integration_pipeline.py` | cp4 3.2 |
 | 7 | `docker compose up --build` lần đầu: `short read ... unexpected EOF`, sau đó Docker Desktop dừng hẳn | Tải image đứt giữa chừng; build `pipeline` và pull image song song làm Docker Desktop (WSL2) sập; đĩa còn 177 GB nên không phải hết chỗ | Khởi động lại Docker Desktop, pull **tuần tự** có retry (`apache/airflow` tới lần 4), build riêng rồi mới `up`. Khuyến nghị `make pull` trước `make up` | cp4 3.4 |
 | 8 | Gửi JSON-RPC tiếng Việt bằng `curl -d '...'` trong Git Bash: lỗi `-32700 'utf-8' codec can't decode` | Tham số dòng lệnh trên Windows không được mã hoá UTF-8 | Ghi body ra file UTF-8 rồi `curl --data-binary @file`; smoke test chạy trong container bằng Python | (phiên kiểm CP4) |
+| 9 | Sandbox trả 503 khi code hết thời gian trên Docker Desktop | Docker SDK gói `ReadTimeoutError` thành `ConnectionError` khi dùng Unix socket | Nhận dạng lỗi gốc, dừng container, trả 137 rồi dọn trong `finally` | [Evidence CP5](../evidence/cp5-agent.txt) |
+| 10 | Trợ lý đôi lúc trả doanh thu Gold trước khi truy lineage | Mô hình đã thấy `gold_version` trong kết quả Gold nên kết thúc sớm | Middleware bổ sung lời gọi `get_lineage` trước khi trả kết quả | [Evidence CP5](../evidence/cp5-agent.txt) |
+| 11 | `make up` CP7 dừng ở bước tải model dù model đã cache | Python trên Windows dùng CP1252 khi ghi dòng tiếng Việt vào pipe | Chạy lệnh tải model với `-X utf8` | [Evidence CP7](../evidence/cp7-clean-run.txt) |
+| 12 | Dựng sạch, collection Qdrant `docs` có 0 tài liệu | Scheduler chạy `docs_embed` trước khi virtual key embedding tồn tại và hết retry; Bronze không đổi khiến lượt kế tiếp bị bỏ qua | Đợi `register-cdc` và `litellm-init` rồi mới bắt đầu scheduler; chạy lại DAG tài liệu sau lượt lỗi | [Evidence CP7](../evidence/cp7-clean-run.txt) |
+| 13 | Lần kiểm tra lặp thứ ba mất trace trong khi Langfuse Web tự khởi động lại | V8 hết heap, log ghi JavaScript heap out of memory | Cấp 2560 MiB cho container và đặt old-space 1536 MiB; đợi qua lỗi HTTP tạm thời rồi xác minh trace | [Evidence CP7](../evidence/cp7-clean-run.txt) |
 
 Bài học kiểm thử: bộ kiểm injection ban đầu báo FAIL giả vì tìm chuỗi `"R-"` (khớp với `DOC-VENDO**R-**07`); đã đổi sang regex
 mã yêu cầu thật `\bR-\d{6,}`.
@@ -132,7 +201,15 @@ mã yêu cầu thật `\bR-\d{6,}`.
 ---
 
 ## 10. Hạn chế chưa làm / chưa kiểm chứng
-_(điền)_
+
+- Máy tích hợp dùng Docker Desktop với `runc`; runtime gVisor và Apple Silicon chưa được kiểm. Các chạy CP7 dùng OpenAI qua alias `llm`.
+- Trace chương trình đã kiểm qua API Langfuse. Callback thu trace phía LiteLLM, nối trace liên dịch vụ và kịch bản kích hoạt `AvailabilityLow`/`LatencyP95High` với tải thật vẫn là các mục cần xác nhận.
+- Thời gian chờ dữ liệu ở `make test` phụ thuộc nhịp Airflow và việc provider LLM có thể truy cập.
 
 ## 11. Đóng góp từng thành viên
-_(điền — khớp `git log`)_
+
+| Thành viên | Phạm vi | Mốc trên GitHub |
+|---|---|---|
+| Thanh Tùng (`thanhtung578804`) | Postgres/MinIO/Qdrant, CDC, bộ dữ liệu, Lakehouse, Airflow và contract | PR #2, #6, #7 |
+| Phùng Quang Trà (`phungtr`) | LiteLLM/vLLM, MCP, A2A, metrics, SLO, Grafana và bằng chứng tích hợp | PR #3, #5, #8, #9 |
+| Nguyễn Trọng Truyền (`truien`) | Compose readiness, Agent API, Sandbox, Langfuse và bộ kiểm tích hợp CP7 | PR #10, #11, nhánh `feat/cp7-integration` |
