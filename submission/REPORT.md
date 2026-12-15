@@ -1,6 +1,6 @@
 # Báo cáo nhóm — Capstone Day 28
 
-> **NHÁP** (cập nhật 2026-12-15 22:26 +07:00). Mục 7, 8, 9 đã có nội dung phần Vai 2; các mục còn lại chờ thành viên phụ trách.
+> **NHÁP**. Mục 7 đã có số liệu CP6 của Vai 2 và Vai 3. Mục 8, 9 đã có nội dung phần Vai 2. Các mục còn lại chờ thành viên phụ trách.
 > Mọi con số lấy từ log thật trong `evidence/`. Số liệu cần cập nhật lại sau CP7 (`make up` từ máy trống + 3 lần `make test`) được đánh dấu **[cập nhật CP7]**.
 
 ## 1. Tổng quan
@@ -31,6 +31,7 @@ Nguồn: `evidence/cp6-observability.txt`, ảnh `evidence/cp6-grafana-overview.
 - `prom/prometheus:v3.5.0`, `scrape_interval: 10s`, 10 job (mỗi service một job để panel đọc được tên):
   `agent-api, litellm (/metrics/), mcp-data, mcp-knowledge, mcp-actions, pipeline, research-agent, sandbox-runner, qdrant, prometheus`.
 - Kết quả đo (2026-12-15 19:45): **UP 8/10**. DOWN `agent-api`, `sandbox-runner` vì service chưa có tại thời điểm đo. **[cập nhật CP7]**
+- Lượt kiểm sau khi tích hợp CP6 của Vai 3 ghi nhận **10/10 target UP** và cả **9 rule** có `health=ok`. Xem [log kiểm tra tracing](../evidence/cp6-agent-tracing.txt).
 - Quy ước chung (docs/DECISIONS.md mục 7): `/metrics` không cần token (chỉ trong mạng compose + 127.0.0.1); counter khởi tạo nhãn bằng
   `.labels(...).inc(0)` để panel có series ngay; tên metric tập trung trong `shared/metrics.py`.
 
@@ -72,12 +73,14 @@ Nguồn: `evidence/cp6-observability.txt`, ảnh `evidence/cp6-grafana-overview.
   - Có dữ liệu: Targets UP, Phiên bản Gold, Độ tươi Gold, CDC delay, Chi phí LLM 24h, Trạng thái target theo job, Độ trễ p95 (đường LiteLLM),
     Token vào/ra, Chi phí theo model, Ngân sách còn lại của virtual key, Gọi tool theo tên (MCP), Tool bị từ chối theo vai trò,
     Bước pipeline theo kết quả, Gold version + CDC delay, A2A tasks, Alert đang bắn.
-  - Chưa có (chờ agent-api, sandbox-runner): Availability 1h, Chat theo kết quả, Sandbox runs.
+  - Ở lượt đo 19:54, ba panel Availability 1h, Chat theo kết quả và Sandbox runs đang chờ `agent-api` và `sandbox-runner`.
 - Ảnh `evidence/cp6-grafana-overview.png` (khung 1 giờ): thấy đoạn pipeline DOWN 19:55–20:11 trong panel trạng thái target.
+- Lượt kiểm sau khi tích hợp CP6 của Vai 3 ghi nhận **18/19 panel có dữ liệu**, gồm cả Availability 1h, Chat theo kết quả và Sandbox runs. Panel Alert đang bắn không có mẫu vì tại thời điểm đó không có alert `firing`.
 
 ### 7.5 Trace
-- Langfuse (trace `agent-chat` + span tool; trace `litellm-acompletion`): **chưa có** — chờ `langfuse-web/worker`, `clickhouse`, `redis` và agent-api.
-  Sau đó bật callback Langfuse trong `litellm/config.yaml`. **[cập nhật CP7]**
+- Langfuse 3.227.1 chạy ở `127.0.0.1:28109` với ClickHouse, Redis có mật khẩu, Postgres và bucket MinIO `langfuse`. Dự án và API key được khởi tạo từ môi trường.
+- Hai lượt chat trên cùng thread tạo đúng hai trace `agent-chat` có cùng `sessionId` theo mẫu `<user>:<thread>`. Mỗi trace có span `CHAT` và span con cho từng công cụ. Các span lưu trạng thái và thông tin tương quan. Bài kiểm qua API xác nhận trace không chứa prompt, payload hoặc secret. Xem [ảnh trace](../evidence/cp6-langfuse.png) và [log kiểm tra](../evidence/cp6-agent-tracing.txt).
+- `agent-api` truyền `traceparent` của span hiện hành sang LiteLLM. Vai 2 phụ trách bật và kiểm tra callback Langfuse trong `litellm/config.yaml` để thu trace phía gateway. **[cập nhật CP7]**
 
 ---
 
