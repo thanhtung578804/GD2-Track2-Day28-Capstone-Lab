@@ -1,0 +1,12 @@
+# Build context = gốc repo: không gửi model, bí mật, git, volume vào Docker.
+.git
+models/
+volumes/
+.env
+.llm.env
+*.env
+.venv/
+**/__pycache__
+**/*.pyc
+evidence/
+assets/

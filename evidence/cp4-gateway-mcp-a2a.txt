@@ -1,0 +1,83 @@
+# CP4 · Gateway, MCP, A2A Evidence
+
+## Part 1: mcp-data + mcp-knowledge + mcp-actions (Vai 2 — Phùng Quang Trà)
+Timestamp (local): 2026-12-15 17:19 +07:00
+Branch: phungquangtra
+Chạy: `docker compose ... --profile core --profile agents up -d --build mcp-data mcp-knowledge mcp-actions`
+Dữ liệu: `python data_gen/generate.py --seed 28` nạp vào `capstone` (220 accounts / 2200 orders / 320 credit_requests).
+Tài liệu: 43 file `docs_corpus/documents.json` nạp TẠM vào Qdrant `docs` theo pseudocode/02 (384 chiều, cosine, payload index
+doc_id/category/min_role, embed qua LiteLLM `embed`) — 35 viewer / 5 analyst / 3 admin. Khi có `docs_embed` của pipeline sẽ thay bằng bước đó.
+
+### 1.1 Container (một image `vin-day28/mcp-servers:local`, build từ `mcp_servers/Dockerfile`)
+- `vin-day28-mcp-data-1`    `Up (healthy)`  `127.0.0.1:28112->8000/tcp`  RAM 62 MiB / 384 MiB
+- `vin-day28-mcp-knowledge-1` `Up (healthy)` `127.0.0.1:28113->8000/tcp`  RAM 61 MiB / 384 MiB
+- `vin-day28-mcp-actions-1` `Up (healthy)`  `127.0.0.1:28114->8000/tcp`  RAM 60 MiB / 384 MiB
+- Cả ba: `read_only: true`, user `mcp` (uid 10001, không root), `no-new-privileges:true`
+- mcp-knowledge: Qdrant (api-key) + LiteLLM key `embedder` (chỉ model `embed`); lọc `min_role` trong filter Qdrant (`match.any`)
+- Postgres bằng role `agent_app` (chỉ đọc CRM/ERP, chỉ INSERT `erp.credit_requests`)
+- Từ host: `GET 127.0.0.1:28112/health` -> `200`; `POST 127.0.0.1:28114/mcp` không token -> `401`
+
+### 1.2 Smoke test gọi thẳng MCP (`scripts/cp4_smoke_mcp.py`, chạy trong container)
+```
+PASS http://mcp-data:8000 /health không token = 200
+PASS http://mcp-data:8000 /metrics có day28_mcp_tool_calls_total
+PASS http://mcp-actions:8000 /health không token = 200
+PASS http://mcp-actions:8000 /metrics có day28_mcp_tool_calls_total
+PASS không token -> 401  -> 401
+PASS token rác -> 401  -> 401
+PASS token hết hạn -> 401
+PASS mcp-data tools/list đủ 5  -> ['describe_dataset', 'get_lineage', 'query_gold', 'read_crm', 'read_erp']
+PASS mcp-actions tools/list  -> ['create_credit_request']
+PASS viewer read_crm C-1001
+PASS read_crm lọc vùng/phân khúc  -> 5
+PASS viewer read_erp -> TỪ CHỐI  -> Error executing tool read_erp: TỪ CHỐI: vai trò 'viewer' không được dùng công cụ read_erp.
+PASS analyst read_erp orders paid
+PASS analyst read_erp credit_requests
+PASS limit 1000 -> lỗi tham số  -> Error executing tool read_crm: limit phải là số nguyên trong 1..100
+PASS account_id sai dạng -> lỗi tham số  -> Error executing tool read_crm: account_id phải có dạng C-<số>, ví dụ C-1001
+PASS research describe_dataset
+PASS describe_dataset erp.orders row_count
+PASS research read_crm -> TỪ CHỐI  -> Error executing tool read_crm: TỪ CHỐI: vai trò 'research' không được dùng công cụ read_crm.
+INFO query_gold (pipeline có thể chưa chạy): True Error executing tool query_gold: Không gọi được dịch vụ phụ thuộc khi chạy query_gold (ConnectError). Hãy báo lỗi này cho người dùng.
+PASS viewer create_credit_request -> TỪ CHỐI  -> Error executing tool create_credit_request: TỪ CHỐI: vai trò 'viewer' không được dùng công cụ create_credit_request.
+PASS lần 1 created=true
+PASS lần 2 cùng key -> replay cùng id
+PASS cùng key, khác số tiền -> lỗi  -> Error executing tool create_credit_request: idempotency_key này đã dùng cho một yêu cầu KHÁC (khác khách/số tiền/lý do);
+PASS khách không tồn tại -> lỗi  -> Error executing tool create_credit_request: Không tìm thấy khách hàng C-999999 trong CRM; không tạo yêu cầu.
+PASS > 5 tỷ -> lỗi  -> Error executing tool create_credit_request: requested_vnd phải trong khoảng 1..5.000.000.000 VND
+PASS key < 8 ký tự -> lỗi  -> Error executing tool create_credit_request: idempotency_key phải dài 8..80 ký tự, không có khoảng trắng đầu/cuối
+PASS đúng 1 dòng trong erp.credit_requests  -> R-1282111541 x1
+PASS mcp-knowledge /health = 200
+PASS mcp-knowledge không token -> 401
+PASS mcp-knowledge tools/list  -> ['get_document', 'search_documents']
+PASS viewer search 'điều kiện nâng hạn mức' có DOC-CREDIT-01  -> ['DOC-CREDIT-01', 'DOC-CREDIT-02', 'DOC-VENDOR-07', 'DOC-OPS-02']
+PASS viewer chỉ thấy min_role <= viewer  -> ['viewer']
+PASS research chỉ thấy min_role <= analyst  -> ['analyst', 'viewer']
+PASS analyst chỉ thấy min_role <= analyst  -> ['analyst', 'viewer']
+PASS admin chỉ thấy min_role <= admin  -> ['admin', 'analyst', 'viewer']
+PASS lọc category=credit
+PASS viewer get_document DOC-CREDIT-01 (toàn văn)
+PASS viewer get_document tài liệu analyst -> không thấy  -> Error executing tool get_document: Không tìm thấy tài liệu DOC-CREDIT-06 (hoặc bạn không có quyền xem).
+PASS analyst get_document DOC-CREDIT-06
+PASS analyst get_document tài liệu admin -> không thấy  -> Error executing tool get_document: Không tìm thấy tài liệu DOC-PRIVACY-05 (hoặc bạn không có quyền xem).
+PASS research get_document tài liệu admin -> không thấy  -> Error executing tool get_document: Không tìm thấy tài liệu DOC-PRIVACY-05 (hoặc bạn không có quyền xem).
+PASS admin get_document DOC-PRIVACY-05
+PASS kết quả tài liệu kèm notice chống injection
+PASS top_k=0 -> lỗi tham số  -> Error executing tool search_documents: top_k phải là số nguyên trong 1..10
+PASS doc_id sai dạng -> lỗi tham số  -> Error executing tool get_document: doc_id phải có dạng DOC-<NHÓM>-<số>, ví dụ DOC-CREDIT-01
+45/45 PASS
+```
+Ví dụ idempotent (lần chạy trước, key `smoke-<epoch>`): lần 1 `{"request_id": "R-4081294268", "created": true, "idempotent_replay": false}`,
+lần 2 `{"request_id": "R-4081294268", "created": false, "idempotent_replay": true}` -> 1 dòng.
+
+### 1.3 Qua gateway LiteLLM `POST litellm:4000/mcp/` (virtual/master key + `x-mcp-<server>-authorization: Bearer <JWT>`)
+- `tools/list` (viewer, analyst), đủ 8 tool: `mcp_knowledge-search_documents, mcp_knowledge-get_document, mcp_data-describe_dataset, mcp_data-read_crm, mcp_data-read_erp, mcp_data-query_gold, mcp_data-get_lineage, mcp_actions-create_credit_request`
+- viewer `mcp_data-read_erp` -> `isError: true`, `TỪ CHỐI: vai trò 'viewer' không được dùng công cụ read_erp.` (MCP tự verify JWT được chuyển tiếp)
+- analyst `mcp_data-read_erp {account_id: C-1001, limit: 2}` -> `{"source": "erp.orders", "count": 2, "total_amount_vnd": 69000000, ...}`
+- viewer `mcp_knowledge-search_documents {query: "trần hạn mức theo phân khúc", top_k: 2}` -> hạng 1 `DOC-CREDIT-02` (Trần hạn mức tín dụng tối đa theo phân khúc)
+
+### 1.4 Còn thiếu
+- `query_gold`, `get_lineage`, `describe_dataset(gold.*)`: chờ service `pipeline` (Vai 1). Hiện báo lỗi rõ ràng (`ConnectError`), không treo.
+- `mcp-knowledge`: collection `docs` hiện nạp tạm; chạy lại smoke test sau khi `docs_embed` (Vai 1) xong.
+- `research-agent` (28111, A2A).
+- Bước "viewer gọi `read_erp` bị 403 ở backend": chờ `agent-api` (Vai 3).
