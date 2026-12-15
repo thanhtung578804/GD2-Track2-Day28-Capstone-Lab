@@ -185,3 +185,16 @@ Luồng demo end-to-end phía dữ liệu: mcp-actions ghi `erp.credit_requests`
 ### 3.5 Còn lại
 - Bước "viewer gọi `read_erp` bị 403 ở backend": chờ `agent-api` (Vai 3).
 - Đề nghị Vai 1: `pipeline` dùng key `embedder` (`sk-${LITELLM_EMBED_KEY}`) thay vì `LITELLM_MASTER_KEY` cho embedding.
+
+### 3.6 Mã thoát của script kiểm (sửa theo review PR #9 của Vai 3)
+Trước đây ba script chỉ in tổng kết nên luôn thoát 0, kể cả khi có ca FAIL. Nay cả ba kết thúc bằng
+`raise SystemExit(0 if results and all(results) else 1)`. Có chặn danh sách rỗng, vì `all([])` = True.
+Đã kiểm hai chiều trên stack thật:
+```
+                               đạt hết        chèn 1 ca check(..., False)
+cp4_integration_pipeline.py    11/11  exit 0  11/12  exit 1   (vòng CDC v3->v4 sau 20s)
+cp4_smoke_mcp.py               45/45  exit 0  45/46  exit 1
+cp4_smoke_a2a.py               16/16  exit 0  16/17  exit 1
+```
+Ca FAIL giả được chèn vào một bản sao tạm của script, không sửa file trong repo.
+`docker exec -i` trả lại đúng mã thoát của python, nên `make test`/CI có thể dùng thẳng các lệnh ở trên.

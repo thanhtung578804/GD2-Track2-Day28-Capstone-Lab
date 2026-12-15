@@ -88,3 +88,4 @@ err, c2, t = call(ACT, "create_credit_request", {"account_id": ACCOUNT, "request
 check("gọi lại cùng key -> replay, không thêm dòng", not err and c2["idempotent_replay"] and c2["request_id"] == c["request_id"])
 
 print(f"\n{sum(results)}/{len(results)} PASS")
+raise SystemExit(0 if results and all(results) else 1)  # để make test/CI thấy ca FAIL
