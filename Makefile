@@ -8,9 +8,11 @@ COMPOSE := docker compose -p vin-day28 \
 	-f compose/tools.yml \
 	-f compose/agent.yml \
 	-f compose/observability.yml
+COMPOSE_ALL := $(COMPOSE) --profile core --profile data --profile agents --profile observability
 
 PYTHON := $(shell command -v python3 2>/dev/null || command -v python 2>/dev/null || echo python3)
 PROFILE ?= all
+READY_TIMEOUT ?= 300
 
 .PHONY: help init-env cp0 pull models up stop status verify test secret-scan
 
@@ -20,7 +22,7 @@ help:
 	@echo "  make cp0          Chay init-env va kiem tra san sang CP0"
 	@echo "  make pull         Pull Docker images (mac dinh PROFILE=all; co the PROFILE=core|data|agents|observability)"
 	@echo "  make models       Tai model embedding 384d vao ./models (CP1)"
-	@echo "  make up           Khoi dong he thong idempotent va cho san sang"
+	@echo "  make up           Khoi dong he thong idempotent va cho san sang (READY_TIMEOUT=300 giay)"
 	@echo "  make stop         Dung cac container (giu nguyen volumes)"
 	@echo "  make status       Xem trang thai container"
 	@echo "  make verify       Kiem tra tung chang (CP0 -> CP6)"
@@ -41,14 +43,14 @@ models:
 
 up: init-env
 	@test -f .llm.env || (echo "ERROR: Thieu .llm.env (copy .llm.env.example -> .llm.env va dien LLM_API_KEY, LLM_MODEL)" && exit 1)
-	$(COMPOSE) --profile core --profile data --profile agents --profile observability up -d --build
-	@echo "[up] TODO (CP1+): Bo sung wait script kiem tra health tung service (khong dung --wait vi one-shot container)."
+	$(COMPOSE_ALL) up -d --build
+	$(PYTHON) scripts/wait_for_services.py --timeout "$(READY_TIMEOUT)" -- $(COMPOSE_ALL)
 
 stop:
-	$(COMPOSE) --profile core --profile data --profile agents --profile observability down
+	$(COMPOSE_ALL) down
 
 status:
-	$(COMPOSE) --profile core --profile data --profile agents --profile observability ps
+	$(COMPOSE_ALL) ps
 
 verify:
 	$(PYTHON) scripts/check_cp0.py
