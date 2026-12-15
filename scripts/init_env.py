@@ -2,7 +2,7 @@
 """Idempotent .env initializer for Capstone Day 28 (CP0).
 
 Reads `.env.example`, preserves existing non-empty values in `.env`,
-generates 32-character hex secrets (>= 24 chars) for empty internal keys,
+generates secrets for empty internal keys, including Langfuse's key formats,
 and leaves LLM_API_KEY / LLM_MODEL empty in `.env` (they belong in `.llm.env`).
 Never prints secret values to stdout.
 """
@@ -21,6 +21,11 @@ ENV_FILE = ROOT / ".env"
 LLM_ENV_EXAMPLE = ROOT / ".llm.env.example"
 LLM_ENV_FILE = ROOT / ".llm.env"
 LLM_KEYS = {"LLM_API_KEY", "LLM_MODEL"}
+SECRET_FORMATS = {
+    "LANGFUSE_ENCRYPTION_KEY": ("", 32),
+    "LANGFUSE_PUBLIC_KEY": ("pk-lf-", 16),
+    "LANGFUSE_SECRET_KEY": ("sk-lf-", 16),
+}
 
 
 def parse_env_values(path: Path) -> dict[str, str]:
@@ -69,7 +74,8 @@ def main() -> int:
             output_lines.append(f"{key}={default_val}")
             preserved_count += 1
         else:
-            output_lines.append(f"{key}={secrets.token_hex(16)}")
+            prefix, size = SECRET_FORMATS.get(key, ("", 16))
+            output_lines.append(f"{key}={prefix}{secrets.token_hex(size)}")
             generated_count += 1
 
     ENV_FILE.write_text("\n".join(output_lines) + "\n", encoding="utf-8")

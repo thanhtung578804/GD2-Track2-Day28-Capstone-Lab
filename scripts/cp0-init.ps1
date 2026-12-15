@@ -69,7 +69,12 @@ foreach ($raw in (Get-Content -Path $EnvExample -Encoding UTF8)) {
         $outLines.Add("$key=$defVal")
         $preserved++
     } else {
-        $secret = New-HexSecret 16
+        $secret = switch ($key) {
+            "LANGFUSE_ENCRYPTION_KEY" { New-HexSecret 32 }
+            "LANGFUSE_PUBLIC_KEY" { "pk-lf-$(New-HexSecret 16)" }
+            "LANGFUSE_SECRET_KEY" { "sk-lf-$(New-HexSecret 16)" }
+            default { New-HexSecret 16 }
+        }
         $outLines.Add("$key=$secret")
         $generated++
     }
