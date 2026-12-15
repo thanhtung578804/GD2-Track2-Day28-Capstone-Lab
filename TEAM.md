@@ -2,7 +2,7 @@
 
 | Họ tên | MSSV | GitHub | Vai chính | Vai phụ |
 |---|---|---|---|---|
-| Thanh Tùng | 2A202630807 | `thanhtung578804` | Vai 1 — Data & Lakehouse | Review PR Vai 2 (truy vấn CRM/ERP/Gold/Qdrant) |
+| Thanh Tùng | 2A202603807 | `thanhtung578804` | Vai 1 — Data & Lakehouse | Review PR Vai 2 (truy vấn CRM/ERP/Gold/Qdrant) |
 | Phùng Quang Trà | 2A202604094 | `phungtr` | Vai 2 — Gateway, MCP, A2A & Metrics (nhánh `phungquangtra`) | Prometheus/Grafana (nửa phần E) |
 | Nguyễn Trọng Truyền | 2A202603868 | `truien` | Vai 3 — Platform, Agent, Sandbox, Tracing & QA | Langfuse, bộ test chấp nhận |
 
