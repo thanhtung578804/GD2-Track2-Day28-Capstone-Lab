@@ -9,7 +9,7 @@ Tài liệu này chốt các hợp đồng dùng chung giữa 3 thành viên tr�
   - `core-net` (`bridge`): giao tiếp giữa Postgres, Kafka, MinIO, Qdrant, Pipeline, LiteLLM, MCP.
   - `agents-net` (`bridge`): giao tiếp giữa `agent-api`, `litellm`, 3 MCP server, `research-agent`.
   - `obs-net` (`bridge`): Prometheus, Grafana, Langfuse, ClickHouse, Redis và `/metrics` của các service.
-  - `sandbox-net` (`bridge`, **`internal: true`**): chỉ dành cho `sandbox-runner` (cô lập container chạy code Python).
+  - `sandbox-net` (`bridge`, **`internal: true`**): `agent-api` gọi `sandbox-runner`, Prometheus đọc metrics. Container chạy code Python dùng `network_mode: none`.
   - `models` (`bridge`, **`internal: true`**): chỉ dành cho `vllm-embedding` và `litellm` (không có Internet, đọc `./models` chỉ đọc).
 - **Cổng host (`127.0.0.1` bắt buộc)**: chỉ publish các cổng trong dải `28101–28116` theo [docs/SERVICES.md](SERVICES.md):
   - `28101`: `agent-api`
@@ -42,7 +42,7 @@ Tài liệu này chốt các hợp đồng dùng chung giữa 3 thành viên tr�
 
 - **Vai 1 (Data & Lakehouse)**: `db/`, `data_gen/`, `docs_corpus/`, `pipeline/`, `airflow/`, `contracts/`, `compose/data.yml` (và phần DB/MinIO/Qdrant trong `compose/core.yml`).
 - **Vai 2 (Gateway, MCP, A2A & Metrics)**: `shared/`, `litellm/`, `mcp/`, `research-agent/`, `observability/prometheus/`, `observability/grafana/`, `compose/tools.yml` (và `vllm-embedding`/`litellm` trong `compose/core.yml`).
-- **Vai 3 (Platform, Agent, Sandbox, Tracing & QA)**: `docker-compose.yml`, `Makefile`, `scripts/`, `agent-api/`, `sandbox-runner/`, `observability/langfuse/`, `tests/`, `compose/agent.yml`.
+- **Vai 3 (Platform, Agent, Sandbox, Tracing & QA)**: `docker-compose.yml`, `Makefile`, `scripts/`, `agent_api/`, `sandbox_runner/`, `observability/langfuse/`, `tests/`, `compose/agent.yml`.
 
 ## 4. Định nghĩa nghiệp vụ dùng chung
 

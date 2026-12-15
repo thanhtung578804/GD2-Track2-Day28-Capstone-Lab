@@ -1,6 +1,67 @@
-# Compose Agent & Sandbox (Vai 3) — CP5
-# Services sẽ bổ sung ở CP5 (profile: ["agents"]):
-# - agent-api      (FastAPI + LangGraph checkpointer, 127.0.0.1:28101, mem_limit: 512m)
-# - sandbox-runner (FastAPI + Docker SDK, mạng nội bộ `sandbox-net`, mem_limit: 384m)
+# Agent API & sandbox runner (CP5).
+x-healthcheck: &healthcheck
+  test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=3)"]
+  interval: 5s
+  timeout: 5s
+  retries: 18
+  start_period: 10s
 
-services: {}
+services:
+  agent-api:
+    build:
+      context: .
+      dockerfile: agent_api/Dockerfile
+    profiles: ["agents"]
+    environment:
+      PGHOST: postgres
+      PGDATABASE: agent
+      PGUSER: agent_state
+      PGPASSWORD: ${AGENT_DB_PASSWORD:?chạy make init-env}
+      JWT_SECRET: ${JWT_SECRET:?chạy make init-env}
+      ANALYST_PASSWORD: ${ANALYST_PASSWORD:?chạy make init-env}
+      VIEWER_PASSWORD: ${VIEWER_PASSWORD:?chạy make init-env}
+      LITELLM_URL: http://litellm:4000
+      LITELLM_AGENT_KEY: sk-${LITELLM_AGENT_KEY:?chạy make init-env}
+      A2A_URL: http://research-agent:8000
+      A2A_TOKEN: ${A2A_TOKEN:?chạy make init-env}
+      SANDBOX_URL: http://sandbox-runner:8000
+      SANDBOX_TOKEN: ${SANDBOX_TOKEN:?chạy make init-env}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      litellm-init:
+        condition: service_completed_successfully
+      mcp-data:
+        condition: service_healthy
+      mcp-knowledge:
+        condition: service_healthy
+      mcp-actions:
+        condition: service_healthy
+      research-agent:
+        condition: service_healthy
+      sandbox-runner:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:28101:8000"
+    networks: [core-net, agents-net, sandbox-net]
+    mem_limit: 512m
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+    healthcheck: *healthcheck
+
+  sandbox-runner:
+    build:
+      context: .
+      dockerfile: sandbox_runner/Dockerfile
+    profiles: ["agents"]
+    environment:
+      SANDBOX_TOKEN: ${SANDBOX_TOKEN:?chạy make init-env}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks: [sandbox-net]
+    mem_limit: 384m
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+    healthcheck: *healthcheck

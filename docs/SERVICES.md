@@ -32,7 +32,7 @@ DB: `capstone` (CRM/ERP/serving), `airflow`, `litellm`, `langfuse`, `agent`. Vai
 
 ## Mạng
 
-`core-net` (db, kafka, minio), `agents-net`, `obs-net`, `sandbox-net` (nội bộ, chỉ sandbox-runner). Chỉ publish cổng ở bảng trên, **bind 127.0.0.1**.
+`core-net` (db, kafka, minio), `agents-net`, `obs-net`, `sandbox-net` (nội bộ, cho `agent-api` gọi sandbox và Prometheus đọc metrics). Container chạy code Python không có mạng. Cổng trong bảng bind `127.0.0.1`.
 
 ## Mô hình ngôn ngữ
 
