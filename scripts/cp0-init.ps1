@@ -104,17 +104,39 @@ foreach ($cmdName in @("docker", "git", "curl.exe", "jq", "make", "python", "wsl
     }
 }
 
-# Check Docker daemon
+# Check Docker daemon & Compose
 $prevErr = $ErrorActionPreference
 $ErrorActionPreference = "Continue"
-$dockerInfo = & docker info --format "CPUs={{.NCPU}} MemBytes={{.MemTotal}} OS={{.OSType}} Arch={{.Architecture}} Runtimes={{.Runtimes}}" 2>&1
+$dockerInfo = & docker info --format "CPUs={{.NCPU}} MemBytes={{.MemTotal}} OS={{.OSType}} Arch={{.Architecture}}" 2>&1
 $dockerRc = $LASTEXITCODE
+$composeVer = & docker compose version 2>&1
+$composeRc = $LASTEXITCODE
 $ErrorActionPreference = $prevErr
 
 if ($dockerRc -eq 0) {
     Write-Host "[PASS] Docker daemon running: $dockerInfo" -ForegroundColor Green
+    if ($dockerInfo -match "CPUs=(\d+)\s+MemBytes=(\d+)") {
+        $cpus = [int]$Matches[1]
+        $memGib = [math]::Round(([double]$Matches[2] / 1GB), 2)
+        if ($cpus -ge 6) {
+            Write-Host "[PASS] Docker CPUs=$cpus (>= 6)" -ForegroundColor Green
+        } else {
+            Write-Host "[WARN] Docker CPUs=$cpus (< 6 recommended)" -ForegroundColor Yellow
+        }
+        if ($memGib -ge 12) {
+            Write-Host "[PASS] Docker RAM=$memGib GiB (>= 12 GiB)" -ForegroundColor Green
+        } else {
+            Write-Host "[WARN] Docker RAM=$memGib GiB (< 12 GiB recommended for full 22 containers; ok for Role 1 profile)" -ForegroundColor Yellow
+        }
+    }
 } else {
     Write-Host "[FAIL] Docker daemon is not running. Start Docker Desktop (>= 12 GiB RAM, 6 CPUs)." -ForegroundColor Red
+}
+
+if ($composeRc -eq 0) {
+    Write-Host "[PASS] $composeVer" -ForegroundColor Green
+} else {
+    Write-Host "[FAIL] docker compose v2 unavailable" -ForegroundColor Red
 }
 
 # Check .llm.env
@@ -127,9 +149,9 @@ if (-not (Test-Path $LlmEnvFile)) {
     Write-Host "[PASS] .llm.env present (LLM_MODEL=$($llmMap['LLM_MODEL']))" -ForegroundColor Green
 }
 
-# Check TEAM.md
-if ((Test-Path $TeamFile) -and ((Get-Content $TeamFile -Raw -Encoding UTF8) -match "_\(điền\)_")) {
-    Write-Host "[WARN] TEAM.md still contains placeholder _(điền)_" -ForegroundColor Yellow
+# Check TEAM.md (ASCII-safe placeholder check so PowerShell 5.1 does not mangle UTF-8)
+if ((Test-Path $TeamFile) -and ((Get-Content $TeamFile -Raw -Encoding UTF8) -match "_\([^)]+\)_")) {
+    Write-Host "[WARN] TEAM.md still contains placeholder row - fill member info" -ForegroundColor Yellow
 } else {
     Write-Host "[PASS] TEAM.md updated" -ForegroundColor Green
 }
