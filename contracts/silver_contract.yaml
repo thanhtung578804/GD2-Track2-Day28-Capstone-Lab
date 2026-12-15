@@ -1,0 +1,99 @@
+version: "1.0"
+kind: DataContract
+name: vin-day28-silver-contract
+description: "Hợp đồng dữ liệu ODCS cho tầng Silver (tối thiểu 15 kiểm tra SQL; vi phạm -> HTTP 422, chặn publish Gold)."
+
+datasets:
+  silver_accounts:
+    checks:
+      - id: accounts_not_empty
+        description: "Bảng silver/accounts không được rỗng"
+        sql: "SELECT CASE WHEN count(*) = 0 THEN 1 ELSE 0 END FROM silver_accounts"
+
+      - id: accounts_unique_id
+        description: "Khóa chính id trong silver/accounts phải duy nhất"
+        sql: "SELECT count(*) FROM (SELECT id FROM silver_accounts GROUP BY id HAVING count(*) > 1)"
+
+      - id: accounts_id_format
+        description: "Mã khách hàng phải đúng dạng C-<số>"
+        sql: "SELECT count(*) FROM silver_accounts WHERE NOT regexp_matches(id, '^C-[0-9]+$')"
+
+      - id: accounts_display_name_non_empty
+        description: "display_name không được rỗng"
+        sql: "SELECT count(*) FROM silver_accounts WHERE display_name IS NULL OR length(trim(display_name)) = 0"
+
+      - id: accounts_region_non_empty
+        description: "region không được rỗng"
+        sql: "SELECT count(*) FROM silver_accounts WHERE region IS NULL OR length(trim(region)) = 0"
+
+      - id: accounts_valid_status
+        description: "status phải thuộc (active, paused, pending)"
+        sql: "SELECT count(*) FROM silver_accounts WHERE status NOT IN ('active', 'paused', 'pending')"
+
+      - id: accounts_valid_segment
+        description: "segment phải thuộc (sme, mid, enterprise)"
+        sql: "SELECT count(*) FROM silver_accounts WHERE segment NOT IN ('sme', 'mid', 'enterprise')"
+
+      - id: accounts_credit_non_negative_and_cap
+        description: "credit_vnd >= 0 và không vượt trần phân khúc (sme<=400M, mid<=2B, enterprise<=10B)"
+        sql: |
+          SELECT count(*) FROM silver_accounts
+          WHERE credit_vnd < 0
+             OR (segment = 'sme' AND credit_vnd > 400000000)
+             OR (segment = 'mid' AND credit_vnd > 2000000000)
+             OR (segment = 'enterprise' AND credit_vnd > 10000000000)
+
+  silver_orders:
+    checks:
+      - id: orders_not_empty
+        description: "Bảng silver/orders không được rỗng"
+        sql: "SELECT CASE WHEN count(*) = 0 THEN 1 ELSE 0 END FROM silver_orders"
+
+      - id: orders_unique_id
+        description: "Khóa chính id trong silver/orders phải duy nhất"
+        sql: "SELECT count(*) FROM (SELECT id FROM silver_orders GROUP BY id HAVING count(*) > 1)"
+
+      - id: orders_valid_status
+        description: "status đơn hàng phải thuộc (draft, confirmed, paid)"
+        sql: "SELECT count(*) FROM silver_orders WHERE status NOT IN ('draft', 'confirmed', 'paid')"
+
+      - id: orders_amount_non_negative
+        description: "amount_vnd của đơn hàng phải >= 0"
+        sql: "SELECT count(*) FROM silver_orders WHERE amount_vnd < 0"
+
+      - id: orders_fk_account_exists
+        description: "Mọi đơn hàng phải trỏ tới account_id tồn tại trong silver_accounts"
+        sql: |
+          SELECT count(*) FROM silver_orders o
+          LEFT JOIN silver_accounts a ON o.account_id = a.id
+          WHERE a.id IS NULL
+
+  silver_credit_requests:
+    checks:
+      - id: credit_requests_not_empty
+        description: "Bảng silver/credit_requests không được rỗng"
+        sql: "SELECT CASE WHEN count(*) = 0 THEN 1 ELSE 0 END FROM silver_credit_requests"
+
+      - id: credit_requests_unique_id
+        description: "Khóa chính id trong silver/credit_requests phải duy nhất"
+        sql: "SELECT count(*) FROM (SELECT id FROM silver_credit_requests GROUP BY id HAVING count(*) > 1)"
+
+      - id: credit_requests_unique_idempotency_key
+        description: "idempotency_key phải duy nhất"
+        sql: "SELECT count(*) FROM (SELECT idempotency_key FROM silver_credit_requests GROUP BY idempotency_key HAVING count(*) > 1)"
+
+      - id: credit_requests_valid_status_and_amount
+        description: "status thuộc (submitted, approved, rejected), requested_vnd > 0 và reason không rỗng"
+        sql: |
+          SELECT count(*) FROM silver_credit_requests
+          WHERE status NOT IN ('submitted', 'approved', 'rejected')
+             OR requested_vnd <= 0
+             OR reason IS NULL
+             OR length(trim(reason)) = 0
+
+      - id: credit_requests_fk_account_exists
+        description: "Mọi yêu cầu hạn mức phải trỏ tới account_id tồn tại trong silver_accounts"
+        sql: |
+          SELECT count(*) FROM silver_credit_requests cr
+          LEFT JOIN silver_accounts a ON cr.account_id = a.id
+          WHERE a.id IS NULL
