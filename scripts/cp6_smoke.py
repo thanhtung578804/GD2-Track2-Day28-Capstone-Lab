@@ -4,6 +4,7 @@ import base64
 import json
 import math
 import time
+from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 from uuid import uuid4
@@ -27,20 +28,26 @@ def verify_traces(session, token, expected_turns, marker):
     sensitive = [value for name, value in (ENV | MODEL_ENV).items() if name not in ignored_keys and len(value) >= 24]
     sensitive.extend(value for value in (marker, token, credentials) if value)
     user = session.split(":", 1)[0]
-    query = urlencode({"sessionId": session})
+    query = urlencode({"sessionId": session, "limit": len(expected_turns) + 1})
     deadline = time.monotonic() + 75
     while time.monotonic() < deadline:
-        traces = read_json(f"{LANGFUSE}/api/public/traces?{query}", headers)["data"]
-        assert len(traces) <= len(expected_turns), "more than one trace per chat"
-        if len(traces) == len(expected_turns):
-            traces.sort(key=lambda item: item["timestamp"])
-            details = [read_json(f"{LANGFUSE}/api/public/traces/{trace['id']}", headers) for trace in traces]
-            if all(
-                {"agent-chat", "CHAT", *(f"TOOL {name}" for name in expected)}
-                <= {span["name"] for span in detail["observations"]}
-                for detail, expected in zip(details, expected_turns, strict=True)
-            ):
-                break
+        try:
+            traces = read_json(f"{LANGFUSE}/api/public/traces?{query}", headers)["data"]
+            assert len(traces) <= len(expected_turns), "more than one trace per chat"
+            if len(traces) == len(expected_turns):
+                traces.sort(key=lambda item: item["timestamp"])
+                details = [read_json(f"{LANGFUSE}/api/public/traces/{trace['id']}", headers) for trace in traces]
+                if all(
+                    {"agent-chat", "CHAT", *(f"TOOL {name}" for name in expected)}
+                    <= {span["name"] for span in detail["observations"]}
+                    for detail, expected in zip(details, expected_turns, strict=True)
+                ):
+                    break
+        except HTTPError as error:
+            if error.code not in (404, 502, 503, 504):
+                raise
+        except OSError:
+            pass
         time.sleep(2)
     else:
         raise AssertionError("Langfuse did not ingest the expected traces and observations in 75 seconds")

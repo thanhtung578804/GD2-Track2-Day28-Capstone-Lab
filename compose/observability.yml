@@ -123,6 +123,7 @@ services:
     environment:
       <<: *langfuse-env
       HOSTNAME: 0.0.0.0
+      NODE_OPTIONS: --max-old-space-size=1536
       NEXTAUTH_SECRET: ${LANGFUSE_NEXTAUTH_SECRET:?chạy make init-env}
       AUTH_DISABLE_SIGNUP: "true"
       LANGFUSE_INIT_ORG_ID: vin-day28
@@ -146,7 +147,7 @@ services:
     ports:
       - "127.0.0.1:28109:3000"
     networks: [core-net, obs-net]
-    mem_limit: 1536m
+    mem_limit: 2560m
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/public/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]

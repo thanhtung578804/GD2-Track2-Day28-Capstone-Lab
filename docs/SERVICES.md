@@ -20,7 +20,7 @@ Phiên bản đã kiểm chứng. Dùng đúng tag (hoặc cao hơn nếu bạn 
 | agent-api | tự build (FastAPI, LangChain `create_agent`, LangGraph checkpoint Postgres) | 28101 | 512 MiB | `/health` |
 | clickhouse | `clickhouse/clickhouse-server:25.8.33.6-alpine` | không | 2 GiB | `clickhouse-client` với xác thực |
 | redis | `redis:7.2.11-alpine` (có mật khẩu) | không | 256 MiB | ping |
-| langfuse-web / worker | `langfuse/langfuse:3.227.1`, `langfuse/langfuse-worker:3.227.1` | 28109 / không | 1,5 GiB / 1 GiB | Web `/api/public/health`, worker `/api/health` |
+| langfuse-web / worker | `langfuse/langfuse:3.227.1`, `langfuse/langfuse-worker:3.227.1` | 28109 / không | 2,5 GiB / 1 GiB | Web `/api/public/health`, worker `/api/health` |
 | prometheus | `prom/prometheus:v3.5.0` | 28106 | 512 MiB | |
 | grafana | `grafana/grafana:12.1.1` | 28105 | 512 MiB | `/api/health` |
 
