@@ -1,12 +1,110 @@
 # Compose Core (Vai 1 & Vai 2) — CP1
-# Vai 1 bổ sung (profile: ["core"]):
-# - postgres       (pgvector/pgvector:pg16, wal_level=logical, không publish port, mem_limit: 1g)
-# - minio          (127.0.0.1:28103-28104, buckets: lake, artifacts, langfuse, mem_limit: 800m)
-# - qdrant         (qdrant/qdrant:v1.20.3, 127.0.0.1:28107, api-key, mem_limit: 1g)
-# Vai 2 bổ sung khi đã có postgres (DB + role `litellm`):
-# - litellm        (ghcr.io/berriai/litellm:v1.111.0, 127.0.0.1:28108, đọc .llm.env, mem_limit: 2g)
+# Đã cấu hình:
+# - postgres       (CP1.1 · Vai 1, pgvector:pg16, wal_level=logical, không publish port, mem_limit: 1g)
+# - minio          (CP1.2 · Vai 1, 127.0.0.1:28103-28104, buckets: lake, artifacts, langfuse, mem_limit: 800m)
+# - minio-init     (CP1.2 · Vai 1, one-shot tạo 3 bucket, thoát mã 0)
+# - qdrant         (CP1.3 · Vai 1, 127.0.0.1:28107, api-key, mem_limit: 1g)
+# - vllm-embedding (CP1   · Vai 2, mạng nội bộ `models`, mount ./models:ro, mem_limit: 5g)
+# Sẽ bổ sung tiếp (Vai 2):
+# - litellm        (CP1   · Vai 2, 127.0.0.1:28108, đọc .llm.env, mem_limit: 2g)
 
 services:
+  # ---------------------------------------------------------------- Vai 1
+  postgres:
+    image: pgvector/pgvector:pg16
+    profiles: ["core"]
+    restart: unless-stopped
+    mem_limit: 1g
+    command:
+      - "postgres"
+      - "-c"
+      - "wal_level=logical"
+      - "-c"
+      - "max_replication_slots=10"
+      - "-c"
+      - "max_wal_senders=10"
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${PG_ADMIN_PASSWORD}
+      POSTGRES_DB: capstone
+      CDC_PASSWORD: ${CDC_PASSWORD}
+      INGEST_DB_PASSWORD: ${INGEST_DB_PASSWORD}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD}
+      AIRFLOW_DB_PASSWORD: ${AIRFLOW_DB_PASSWORD}
+      LITELLM_DB_PASSWORD: ${LITELLM_DB_PASSWORD}
+      LANGFUSE_DB_PASSWORD: ${LANGFUSE_DB_PASSWORD}
+      AGENT_DB_PASSWORD: ${AGENT_DB_PASSWORD}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./db/init:/docker-entrypoint-initdb.d:ro
+    networks:
+      - core-net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d capstone"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+
+  minio:
+    image: coollabsio/minio:RELEASE.2025-04-22T22-12-26Z
+    profiles: ["core"]
+    restart: unless-stopped
+    mem_limit: 800m
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: minioadmin
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+    ports:
+      - "127.0.0.1:28103:9000"
+      - "127.0.0.1:28104:9001"
+    volumes:
+      - miniodata:/data
+    networks:
+      - core-net
+      - obs-net
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 5s
+
+  minio-init:
+    image: python:3.12-slim
+    profiles: ["core"]
+    restart: "no"
+    mem_limit: 128m
+    depends_on:
+      minio:
+        condition: service_healthy
+    environment:
+      MINIO_ENDPOINT: http://minio:9000
+      MINIO_ROOT_USER: minioadmin
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+      MINIO_BUCKETS: lake,artifacts,langfuse
+    volumes:
+      - ./scripts/init_minio_buckets.py:/app/init_minio_buckets.py:ro
+    command: ["python", "/app/init_minio_buckets.py"]
+    networks:
+      - core-net
+
+  qdrant:
+    image: qdrant/qdrant:v1.20.3
+    profiles: ["core"]
+    restart: unless-stopped
+    mem_limit: 1g
+    environment:
+      QDRANT__SERVICE__API_KEY: ${QDRANT_API_KEY}
+    ports:
+      - "127.0.0.1:28107:6333"
+    volumes:
+      - qdrantdata:/qdrant/storage
+    networks:
+      - core-net
+      - obs-net
+    # Image Qdrant không có curl: healthcheck được kiểm từ bên ngoài trong script `make up`.
+
   # ---------------------------------------------------------------- Vai 2
   # Embedding 384 chiều, chạy offline từ ./models (make models), chỉ LiteLLM gọi được qua mạng `models`.
   vllm-embedding:
@@ -40,3 +138,8 @@ services:
       timeout: 5s
       retries: 30
       start_period: 60s
+
+volumes:
+  pgdata:
+  miniodata:
+  qdrantdata:

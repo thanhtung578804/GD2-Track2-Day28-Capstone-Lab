@@ -1,0 +1,38 @@
+# CP1 · Core Evidence
+
+## Part 1: Data Core (Vai 1 — Thanh Tùng)
+Timestamp (local): 2026-12-15 16:30 +07:00
+Branch: feat/data-lakehouse
+
+### 1.1 Postgres (`pgvector/pgvector:pg16`, no host port)
+- Container: `vin-day28-postgres-1` (`healthy`, `5432/tcp` internal only)
+- `pg_isready -U postgres -d capstone`: `/var/run/postgresql:5432 - accepting connections`
+- `SHOW wal_level`: `logical`
+- `\dx`: `vector 1.0.0` installed
+- Databases (5): `agent`, `airflow`, `capstone`, `langfuse`, `litellm`
+- Roles (7): `agent_app`, `agent_state`, `airflow`, `cdc` (`rolreplication=t`), `ingest`, `langfuse`, `litellm`
+- Tables (4): `crm.accounts`, `erp.orders`, `erp.credit_requests`, `serving.account_features`
+- Publication `day28_publication`: `crm.accounts`, `erp.orders`, `erp.credit_requests`
+- Least-privilege check:
+  - `agent_app`: SELECT 4 tables OK; INSERT only on `erp.credit_requests` (`t`); DELETE `crm.accounts` & UPDATE `erp.credit_requests` -> `ERROR: permission denied`
+  - `cdc`: SELECT `crm.accounts` (`t`), INSERT (`f`)
+  - `ingest`: INSERT `serving.account_features` (`t`), SELECT `crm.accounts` (`f`)
+
+### 1.2 MinIO (`coollabsio/minio:RELEASE.2025-04-22T22-12-26Z`)
+- Container: `vin-day28-minio-1` (`healthy`, `127.0.0.1:28103->9000/tcp, 127.0.0.1:28104->9001/tcp`)
+- `GET http://127.0.0.1:28103/minio/health/live`: `HTTP 200`
+- `minio-init` 1st run: created `lake`, `artifacts`, `langfuse` (`HTTP 200`), verified `HEAD` (`HTTP 200`)
+- `minio-init` 2nd run (idempotency): all 3 buckets returned `HTTP 409 (already exists, ok)`, verified `HEAD` (`HTTP 200`), exited `0`
+
+### 1.3 Qdrant (`qdrant/qdrant:v1.20.3`)
+- Container: `vin-day28-qdrant-1` (`Up`, `127.0.0.1:28107->6333/tcp`)
+- `GET http://127.0.0.1:28107/collections` (no `api-key`): `HTTP 401`
+- `GET http://127.0.0.1:28107/collections` (wrong `api-key`): `HTTP 401`
+- `GET http://127.0.0.1:28107/collections` (valid `api-key`): `HTTP 200` (`{"result":{"collections":[]},"status":"ok"}`)
+- `GET http://127.0.0.1:28107/healthz`: `HTTP 200` (`healthz check passed`)
+- `GET http://127.0.0.1:28107/metrics` (with `api-key`): `app_info{name="qdrant",version="1.20.3"} 1`
+
+---
+
+## Part 2: AI Core (Vai 2 — Phùng Quang Trà)
+_(Vai 2 bổ sung bằng chứng `vllm-embedding` và `litellm` vào đây sau khi hoàn tất phần AI Core.)_
