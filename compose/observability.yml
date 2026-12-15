@@ -1,10 +1,69 @@
 # Compose Observability (Vai 2 & Vai 3) — CP6
-# Services sẽ bổ sung ở CP6 (profile: ["observability"]):
-# - prometheus      (prom/prometheus:v3.5.0, 127.0.0.1:28106, mem_limit: 512m)
-# - grafana         (grafana/grafana:12.1.1, 127.0.0.1:28105, mem_limit: 512m)
+# Vai 3 bổ sung (profile: ["observability"]):
 # - clickhouse      (clickhouse/clickhouse-server:25.8.33.6-alpine, mem_limit: 3g)
 # - redis           (redis:7.2.11-alpine có mật khẩu, mem_limit: 256m)
 # - langfuse-web    (langfuse/langfuse:3.227.1, 127.0.0.1:28109, mem_limit: 3g)
 # - langfuse-worker (langfuse/langfuse-worker:3.227.1, mem_limit: 1500m)
 
-services: {}
+services:
+  # ---------------------------------------------------------------- Vai 2
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    profiles: ["observability"]
+    # Prometheus không đọc biến môi trường trong file cấu hình: ghi khóa Qdrant ra file tạm (quyền 600) rồi chạy.
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        umask 077 && printf '%s' "$$QDRANT_API_KEY" > /tmp/qdrant_api_key && unset QDRANT_API_KEY
+        exec /bin/prometheus --config.file=/etc/prometheus/prometheus.yml \
+          --storage.tsdb.path=/prometheus --storage.tsdb.retention.time=7d
+    environment:
+      QDRANT_API_KEY: ${QDRANT_API_KEY:?chạy make init-env}
+    volumes:
+      - ./observability/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./observability/prometheus/slo.yaml:/etc/prometheus/slo.yaml:ro
+      - prometheus-data:/prometheus
+    ports:
+      - "127.0.0.1:28106:9090"
+    # Scrape được mọi target: core-net (pipeline, qdrant), agents-net (agent-api, litellm, mcp, research),
+    # sandbox-net (sandbox-runner), obs-net (grafana).
+    networks: [obs-net, core-net, agents-net, sandbox-net]
+    mem_limit: 512m
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:9090/-/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  grafana:
+    image: grafana/grafana:12.1.1
+    profiles: ["observability"]
+    depends_on:
+      prometheus:
+        condition: service_healthy
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?chạy make init-env}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/grafana/dashboards/day28-overview.json
+    volumes:
+      - ./observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./observability/grafana/dashboards:/etc/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    ports:
+      - "127.0.0.1:28105:3000"
+    networks: [obs-net]
+    mem_limit: 512m
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:3000/api/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+volumes:
+  prometheus-data:
+  grafana-data:

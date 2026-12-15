@@ -1,13 +1,15 @@
 # Compose Core (Vai 1 & Vai 2) — CP1
-# Đã cấu hình (Vai 1):
-# - postgres  (CP1.1 · Vai 1)
-# - minio     (CP1.2 · Vai 1, 127.0.0.1:28103-28104, buckets: lake, artifacts, langfuse)
-# - qdrant    (CP1.3 · Vai 1, 127.0.0.1:28107, api-key)
-# Sẽ bổ sung tiếp (Vai 2):
+# Đã cấu hình:
+# - postgres       (CP1.1 · Vai 1, pgvector:pg16, wal_level=logical, không publish port, mem_limit: 1g)
+# - minio          (CP1.2 · Vai 1, 127.0.0.1:28103-28104, buckets: lake, artifacts, langfuse, mem_limit: 800m)
+# - minio-init     (CP1.2 · Vai 1, one-shot tạo 3 bucket, thoát mã 0)
+# - qdrant         (CP1.3 · Vai 1, 127.0.0.1:28107, api-key, mem_limit: 1g)
 # - vllm-embedding (CP1   · Vai 2, mạng nội bộ `models`, mount ./models:ro, mem_limit: 5g)
+# Sẽ bổ sung tiếp (Vai 2):
 # - litellm        (CP1   · Vai 2, 127.0.0.1:28108, đọc .llm.env, mem_limit: 2g)
 
 services:
+  # ---------------------------------------------------------------- Vai 1
   postgres:
     image: pgvector/pgvector:pg16
     profiles: ["core"]
@@ -102,6 +104,40 @@ services:
       - core-net
       - obs-net
     # Image Qdrant không có curl: healthcheck được kiểm từ bên ngoài trong script `make up`.
+
+  # ---------------------------------------------------------------- Vai 2
+  # Embedding 384 chiều, chạy offline từ ./models (make models), chỉ LiteLLM gọi được qua mạng `models`.
+  vllm-embedding:
+    image: vllm/vllm-openai-cpu:v0.35.0
+    profiles: ["core"]
+    command:
+      - /models/paraphrase-multilingual-MiniLM-L12-v2
+      - --served-model-name=embed
+      - --runner=pooling
+      - --max-model-len=512
+      - --host=0.0.0.0
+      - --port=8000
+    environment:
+      HF_HUB_OFFLINE: "1"
+      TRANSFORMERS_OFFLINE: "1"
+      VLLM_NO_USAGE_STATS: "1"
+      VLLM_CPU_KVCACHE_SPACE: "1"
+      # sentence_bert_config.json đặt max_seq_length=128 nên vLLM từ chối --max-model-len 512.
+      # BertModel có position embedding tuyệt đối tới 512 (không phải RoPE) nên nâng lên 512 là an toàn.
+      VLLM_ALLOW_LONG_MAX_MODEL_LEN: "1"
+    volumes:
+      - ./models:/models:ro
+    networks: [models]
+    mem_limit: 5g
+    # Engine core của vLLM cần ~160 MiB shared memory; mặc định Docker chỉ cấp 64 MiB.
+    shm_size: 512m
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 60s
 
 volumes:
   pgdata:
