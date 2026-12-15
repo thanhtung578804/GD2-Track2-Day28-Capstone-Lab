@@ -25,9 +25,9 @@
 
 | Vai | Thành viên chọn | MSSV | GitHub username | Nhánh Git chính | Trạng thái |
 |---|---|---|---|---|---|
-| **Vai 1 — Data & Lakehouse** | Thanh Tùng | | `thanhtung578804` | `feat/data-lakehouse` | Đã chọn |
+| **Vai 1 — Data & Lakehouse** | Thanh Tùng | 2A202630807 | `thanhtung578804` | `feat/data-lakehouse` | Đã chọn |
 | **Vai 2 — Gateway, MCP, A2A & Metrics** | Phùng Quang Trà | 2A202604094 | `phungtr` | `phungquangtra` | Đã chọn |
-| **Vai 3 — Platform, Agent, Sandbox & QA** | Nguyễn Trọng Truyền | | | `feat/platform-agent-qa` | Đã chọn |
+| **Vai 3 — Platform, Agent, Sandbox & QA** | Nguyễn Trọng Truyền | 2A202603868 | `truien` | `feat/platform-agent-qa` | Đã chọn |
 
 *(Sau khi điền bảng này, nhớ cập nhật đồng bộ vào [TEAM.md](TEAM.md).)*
 

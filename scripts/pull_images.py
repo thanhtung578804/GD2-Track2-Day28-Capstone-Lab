@@ -10,8 +10,7 @@ import sys
 IMAGES_BY_PROFILE: dict[str, list[str]] = {
     "core": [
         "pgvector/pgvector:pg16",
-        "minio/minio:RELEASE.2025-02-28T09-55-16Z",
-        "minio/mc:RELEASE.2025-02-21T16-00-46Z",
+        "coollabsio/minio:RELEASE.2025-04-22T22-12-26Z",
         "qdrant/qdrant:v1.20.3",
         "vllm/vllm-openai-cpu:v0.35.0",
         "ghcr.io/berriai/litellm:v1.111.0",
