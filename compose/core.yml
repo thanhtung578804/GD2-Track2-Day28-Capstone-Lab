@@ -1,9 +1,42 @@
 # Compose Core (Vai 1 & Vai 2) — CP1
-# Services sẽ bổ sung ở CP1 (profile: ["core"]):
+# Vai 1 bổ sung (profile: ["core"]):
 # - postgres       (pgvector/pgvector:pg16, wal_level=logical, không publish port, mem_limit: 1g)
 # - minio          (127.0.0.1:28103-28104, buckets: lake, artifacts, langfuse, mem_limit: 800m)
 # - qdrant         (qdrant/qdrant:v1.20.3, 127.0.0.1:28107, api-key, mem_limit: 1g)
-# - vllm-embedding (vllm/vllm-openai-cpu:v0.35.0, mạng nội bộ `models`, mount ./models:ro, mem_limit: 5g)
+# Vai 2 bổ sung khi đã có postgres (DB + role `litellm`):
 # - litellm        (ghcr.io/berriai/litellm:v1.111.0, 127.0.0.1:28108, đọc .llm.env, mem_limit: 2g)
 
-services: {}
+services:
+  # ---------------------------------------------------------------- Vai 2
+  # Embedding 384 chiều, chạy offline từ ./models (make models), chỉ LiteLLM gọi được qua mạng `models`.
+  vllm-embedding:
+    image: vllm/vllm-openai-cpu:v0.35.0
+    profiles: ["core"]
+    command:
+      - /models/paraphrase-multilingual-MiniLM-L12-v2
+      - --served-model-name=embed
+      - --runner=pooling
+      - --max-model-len=512
+      - --host=0.0.0.0
+      - --port=8000
+    environment:
+      HF_HUB_OFFLINE: "1"
+      TRANSFORMERS_OFFLINE: "1"
+      VLLM_NO_USAGE_STATS: "1"
+      VLLM_CPU_KVCACHE_SPACE: "1"
+      # sentence_bert_config.json đặt max_seq_length=128 nên vLLM từ chối --max-model-len 512.
+      # BertModel có position embedding tuyệt đối tới 512 (không phải RoPE) nên nâng lên 512 là an toàn.
+      VLLM_ALLOW_LONG_MAX_MODEL_LEN: "1"
+    volumes:
+      - ./models:/models:ro
+    networks: [models]
+    mem_limit: 5g
+    # Engine core của vLLM cần ~160 MiB shared memory; mặc định Docker chỉ cấp 64 MiB.
+    shm_size: 512m
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 60s
