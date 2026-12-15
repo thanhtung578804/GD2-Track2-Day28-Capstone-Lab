@@ -212,6 +212,10 @@ services:
         condition: service_healthy
       pipeline:
         condition: service_healthy
+      register-cdc:
+        condition: service_completed_successfully
+      litellm-init:
+        condition: service_completed_successfully
     environment:
       <<: *airflow-env
     volumes:
