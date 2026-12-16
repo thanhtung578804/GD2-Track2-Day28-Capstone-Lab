@@ -16,6 +16,7 @@ import json
 import logging
 import os
 import re
+from collections.abc import Mapping
 from typing import Any
 
 import httpx
@@ -65,6 +66,21 @@ def search_query(question: str) -> str:
     cleaned = re.sub(r"\s+", " ", _FILLER_RE.sub(" ", question)).strip(" ,.:;-")
     return cleaned if len(cleaned) >= 3 else question
 
+
+# W3C trace context agent-api gửi kèm request A2A. Chuyển tiếp sang LiteLLM để lời gọi `llm` nằm trong trace
+# agent-chat (LiteLLM chỉ ghi request có traceparent). Header sai định dạng thì bỏ, không chuyển tiếp.
+_TRACEPARENT_RE = re.compile(r"00-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}")
+_TRACESTATE_RE = re.compile(r"[\x20-\x7e]{1,512}")
+
+
+def trace_headers(headers: Mapping[str, str] | None) -> dict[str, str]:
+    headers = headers or {}
+    parent = headers.get("traceparent", "")
+    if not _TRACEPARENT_RE.fullmatch(parent):
+        return {}
+    state = headers.get("tracestate", "")
+    return {"traceparent": parent, **({"tracestate": state} if _TRACESTATE_RE.fullmatch(state) else {})}
+
 A2A_TASKS = Counter(M.A2A_TASKS_TOTAL, "Số tác vụ A2A theo kết quả", ["outcome"])
 for _o in M.A2A_OUTCOMES:
     A2A_TASKS.labels(_o).inc(0)
@@ -107,7 +123,7 @@ async def search_documents(question: str) -> list[dict[str, Any]]:
     return json.loads(text).get("results", [])
 
 
-async def ask_llm(question: str, hits: list[dict[str, Any]]) -> str:
+async def ask_llm(question: str, hits: list[dict[str, Any]], trace: Mapping[str, str] | None = None) -> str:
     docs = "\n\n".join(
         f"<document id=\"{h['doc_id']}\" title=\"{h.get('title', '')}\">\n{h.get('content', '')}\n</document>"
         for h in hits
@@ -124,7 +140,8 @@ async def ask_llm(question: str, hits: list[dict[str, Any]]) -> str:
     }
     async with httpx.AsyncClient(timeout=45) as client:
         resp = await client.post(f"{LITELLM_URL}/v1/chat/completions", json=body,
-                                 headers={"Authorization": f"Bearer {os.environ.get('LITELLM_RESEARCH_KEY', '')}"})
+                                 headers={"Authorization": f"Bearer {os.environ.get('LITELLM_RESEARCH_KEY', '')}",
+                                          **(trace or {})})
     if resp.status_code != 200:
         raise TaskFailed(f"LiteLLM trả HTTP {resp.status_code} khi gọi mô hình `{LLM_MODEL}`.")
     answer = (resp.json()["choices"][0]["message"].get("content") or "").strip()
@@ -141,8 +158,10 @@ class ResearchExecutor(AgentExecutor):
             task = new_task_from_user_message(context.message)
             await event_queue.enqueue_event(task)
         updater = TaskUpdater(event_queue, task.id, task.context_id)
+        # a2a-sdk 1.x đặt header của request HTTP vào call_context.state["headers"] (tên header viết thường).
+        trace = trace_headers(context.call_context.state.get("headers") if context.call_context else None)
         try:
-            await asyncio.wait_for(self._run(context.get_user_input().strip(), updater), timeout=TASK_TIMEOUT)
+            await asyncio.wait_for(self._run(context.get_user_input().strip(), updater, trace), timeout=TASK_TIMEOUT)
             A2A_TASKS.labels("completed").inc()
         except Exception as exc:  # noqa: BLE001 — mọi lỗi phải thành `failed`, không treo
             if isinstance(exc, TaskFailed):
@@ -155,7 +174,7 @@ class ResearchExecutor(AgentExecutor):
             A2A_TASKS.labels("failed").inc()
             await updater.failed(updater.new_agent_message([new_text_part(reason)]))
 
-    async def _run(self, question: str, updater: TaskUpdater) -> None:
+    async def _run(self, question: str, updater: TaskUpdater, trace: Mapping[str, str]) -> None:
         if not question:
             raise TaskFailed("Thiếu câu hỏi (message không có phần text).")
         if len(question) > MAX_QUESTION:
@@ -173,7 +192,7 @@ class ResearchExecutor(AgentExecutor):
             answer = "Không tìm thấy quy định phù hợp trong tài liệu được phép xem."
         else:
             try:
-                answer = await ask_llm(question, hits)
+                answer = await ask_llm(question, hits, trace)
             except httpx.HTTPError as exc:
                 raise TaskFailed(f"Không gọi được LiteLLM ({type(exc).__name__}).") from exc
         found = {h["doc_id"] for h in hits}
