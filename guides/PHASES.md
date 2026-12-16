@@ -32,6 +32,9 @@ Sau `make up` và khi pipeline đã công bố Gold và tài liệu, chạy `pyt
 ## CP6 · Quan sát
 Prometheus 10/10 target up, SLO rule nạp, Grafana dashboard >= 12 panel có dữ liệu, Langfuse thấy trace `agent-chat` với span tool và trace LiteLLM.
 Tự kiểm: tắt `pipeline` -> alert `PipelineStalled`/`ScrapeDown` chuyển trạng thái; bật lại -> hết.
+Phần Vai 3 chạy bằng `make up`. Langfuse tại `http://127.0.0.1:28109` khởi tạo dự án `Capstone Agent` và tài khoản `admin@vin-day28.example` với `LANGFUSE_ADMIN_PASSWORD` do `make init-env` sinh trong `.env`. Giữ các giá trị Langfuse khi dùng lại volume. Đặt `LANGFUSE_HOST` rỗng trong môi trường shell để chạy `agent-api` với tracing tắt.
+
+Chạy `python scripts/cp6_smoke.py` khi các service sẵn sàng. Script gửi hai lượt chat đọc/tính toán trên cùng thread, đối chiếu quan hệ giữa trace, `CHAT` và các span công cụ qua API Langfuse, rồi kiểm target, rule và dữ liệu panel qua Prometheus. Trace chỉ lưu trường tương quan và trạng thái. URL để kiểm tra ảnh nằm ở các dòng `TRACE_URL=`.
 
 ## CP7 · Tích hợp và bàn giao
 `make up` từ máy trống (xóa volume) -> `make test` đạt 10/10 ba lần liên tiếp; không có khóa trong log; báo cáo, demo. Xem [SUBMISSION.md](../SUBMISSION.md).
