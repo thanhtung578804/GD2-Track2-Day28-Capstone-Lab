@@ -1,5 +1,5 @@
 # promtool test rules observability/prometheus/tests/slo_test.yaml
-# Chứng minh: hệ nhàn rỗi không báo sai; pipeline chết / contract fail / target down thì báo.
+# Chứng minh: hệ nhàn rỗi không báo sai; pipeline chết / contract fail / target down / chat chậm thì báo.
 rule_files:
   - ../slo.yaml
 
@@ -97,5 +97,52 @@ tests:
         alertname: AvailabilityLow
         exp_alerts: []
       - eval_time: 60m
+        alertname: LatencyP95High
+        exp_alerts: []
+
+  # 6. Chat chậm (~25 s, 10 chat/phút): p95 = 20 + (30 - 20) * 0.95 = 29,5 s > 20 -> LatencyP95High bắn sau `for: 5m`.
+  #    Cần bucket > 20 s (shared/metrics.py AGENT_CHAT_BUCKETS); với bucket mặc định (tối đa 10) p95 không vượt 10.
+  - interval: 1m
+    input_series:
+      - series: 'day28_agent_chat_seconds_bucket{job="agent-api",le="10"}'
+        values: '0x20'
+      - series: 'day28_agent_chat_seconds_bucket{job="agent-api",le="20"}'
+        values: '0x20'
+      - series: 'day28_agent_chat_seconds_bucket{job="agent-api",le="30"}'
+        values: '0+10x20'
+      - series: 'day28_agent_chat_seconds_bucket{job="agent-api",le="+Inf"}'
+        values: '0+10x20'
+      - series: 'day28_agent_chats_total{job="agent-api",outcome="ok"}'
+        values: '0+10x20'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: LatencyP95High
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: LatencyP95High
+        exp_alerts:
+          - exp_labels: {severity: page}
+            exp_annotations:
+              summary: "p95 thời gian chat 5m = 29.5s (> 20s)"
+    promql_expr_test:
+      - expr: latency_p95_5m
+        eval_time: 10m
+        exp_samples:
+          - labels: 'latency_p95_5m'
+            value: 29.5
+
+  # 7. Chat chậm nhưng ít (1 chat/2 phút, chats_5m = 2,5 < 5) -> không gọi người trực.
+  - interval: 1m
+    input_series:
+      - series: 'day28_agent_chat_seconds_bucket{job="agent-api",le="20"}'
+        values: '0x20'
+      - series: 'day28_agent_chat_seconds_bucket{job="agent-api",le="30"}'
+        values: '0+0.5x20'
+      - series: 'day28_agent_chat_seconds_bucket{job="agent-api",le="+Inf"}'
+        values: '0+0.5x20'
+      - series: 'day28_agent_chats_total{job="agent-api",outcome="ok"}'
+        values: '0+0.5x20'
+    alert_rule_test:
+      - eval_time: 15m
         alertname: LatencyP95High
         exp_alerts: []

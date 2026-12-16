@@ -11,7 +11,10 @@ from __future__ import annotations
 
 # --- agent-api (Vai 3) ---
 AGENT_CHATS_TOTAL = "day28_agent_chats_total"  # Counter, labels: outcome ∈ CHAT_OUTCOMES
-AGENT_CHAT_SECONDS = "day28_agent_chat_seconds"  # Histogram, không nhãn
+AGENT_CHAT_SECONDS = "day28_agent_chat_seconds"  # Histogram, không nhãn, bucket AGENT_CHAT_BUCKETS
+# Bucket mặc định của prometheus_client dừng ở 10 s: chat chậm hơn rơi vào +Inf và histogram_quantile trả tối đa 10,
+# nên `LatencyP95High` (latency_p95_5m > 20) không bao giờ bắn. Bucket phải vượt ngưỡng 20 s và có biên đúng 20.
+AGENT_CHAT_BUCKETS = (0.5, 1, 2.5, 5, 7.5, 10, 15, 20, 30, 45, 60, 90, 120)
 AGENT_TOOL_DENIED_TOTAL = "day28_agent_tool_denied_total"  # Counter, labels: tool, role
 
 # --- pipeline (Vai 1) ---
