@@ -23,8 +23,6 @@ Prometheus + Grafana (SLO) ; Langfuse (+ClickHouse, Redis) trace
 
 Cần Docker Compose, Git, GNU Make, Bash và Python 3.11 trở lên. Trên Windows, chạy các lệnh trong Git Bash. Cấp cho Docker ít nhất 12 GiB RAM, 6 CPU và chuẩn bị API key của mô hình hỗ trợ tool calling. [Hướng dẫn chuẩn bị máy](guides/00-SETUP-LAPTOP.md)
 
-Để kiểm CP7 trước khi merge vào `main`, thêm `--branch feat/cp7-integration` vào lệnh clone.
-
 ```bash
 git clone https://github.com/thanhtung578804/GD2-Track2-Day28-Capstone-Lab.git
 cd GD2-Track2-Day28-Capstone-Lab
