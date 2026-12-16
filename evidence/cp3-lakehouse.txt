@@ -40,6 +40,6 @@ Branch: feat/data-lakehouse
    - `GET /gold/region_summary`: `gold_version=5`, `8` regions
    - MinIO `lake` prefixes populated: `bronze/`, `silver/`, `gold/`, `manifests/`, `lineage/`, `contracts/`, `quarantine/`
    - Total RAM of all 8 running Vai 1 containers (`docker stats --no-stream`): ~3.67 GiB
-6. **Docs Steps & Pending `docs_embed`**:
+6. **Docs Steps & Qdrant Indexing (`docs_embed`)**:
    - `docs_bronze -> docs_silver -> docs_contract` processed `43` docs into Delta `silver/documents`.
-   - Note: `docs_embed` + Qdrant semantic search check #5 awaits Vai 2 adding `litellm` service (alias `embed`) to `compose/core.yml`.
+   - `docs_embed` (via LiteLLM `embed` -> `vllm-embedding` 384d) + Qdrant semantic search & `min_role` filtering verified end-to-end across `43` points in `evidence/cp4-gateway-mcp-a2a.txt` (Part 3.1 & 3.3: query `"điều kiện nâng hạn mức"` -> `DOC-CREDIT-01` rank 1) and `evidence/cp7-clean-run.txt` (30/30 acceptance pass).

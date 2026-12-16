@@ -58,9 +58,11 @@ Demo xác nhận sửa hạn mức CRM làm tăng phiên bản Gold và agent đ
 
 ## 5. Bằng chứng dữ liệu
 
-- Log CP2 ghi nhận snapshot dữ liệu và sự kiện Debezium qua Kafka. [Evidence CP2](../evidence/cp2-cdc.txt)
-- Log CP3 ghi nhận replay Bronze, xóa bản ghi nguồn, contract từ chối dữ liệu sai, Gold giữ phiên bản đã công bố cho đến khi sửa nguồn và publish lại, và sự kiện OpenLineage. [Evidence CP3](../evidence/cp3-lakehouse.txt)
-- Kịch bản CP4 đối chiếu Gold qua MCP với bảng `serving` và SQL trực tiếp, chạy lại `docs_embed`, và quan sát thay đổi hạn mức từ MCP qua CDC đến Gold. [Evidence CP4, phần 3](../evidence/cp4-gateway-mcp-a2a.txt)
+- **Sinh dữ liệu xác định & tài liệu chính sách**: `data_gen/generate.py --seed 28` cho cùng SHA-256 (`667f6730...b5458`, `252.940` bytes) qua 2 lần chạy; tự động seed idempotent (`seed-data`) đủ `220` công ty VN (8 vùng, `0` vi phạm trần phân khúc), `2.200` đơn hàng, `320` yêu cầu hạn mức và `43` tài liệu chính sách JSON (gồm tài liệu độc `DOC-VENDOR-07` và phân cấp `min_role`). [Evidence CP2](../evidence/cp2-cdc.txt)
+- **CDC & Replay không trùng**: Debezium `day28-postgres-cdc` trạng thái `RUNNING` (`vin.crm.accounts:0:220`, `vin.erp.orders:0:2200`, `vin.erp.credit_requests:0:320`); sửa `credit_vnd` của `C-1001` đẩy event `"op":"u"` qua Kafka trong ~3 giây; chạy lại `POST /steps/bronze` khi không có event mới trả `{"changed":false,"rows":0,"quarantined":0}` (không trùng dòng). [Evidence CP2](../evidence/cp2-cdc.txt)
+- **Delete propagation**: thêm `C-9999` xuất hiện ở `gold_version=3`, sau đó `DELETE` -> `GET /facts/C-9999` trả `HTTP 404` và `serving.account_features` quay lại đúng `220` dòng. [Evidence CP3](../evidence/cp3-lakehouse.txt)
+- **Contract fail (HTTP 422) -> Gold giữ nguyên -> Publish lại**: hợp đồng ODCS `contracts/silver_contract.yaml` kiểm 18 câu SQL; khi đặt `C-1001 = 999.000.000` (vượt trần `sme` 400M), `POST /steps/contract` trả `HTTP 422`, Airflow `contract_check` chuyển `failed` ở `try_number=1` (không retry), `silver_to_gold` & `publish` thành `upstream_failed`, ghi báo cáo `contracts/` + `quarantine/` và giữ nguyên `gold_version=4`; sau khi khôi phục `280.000.000`, lượt Airflow kế tiếp tự động chạy xanh và tăng lên `gold_version=5`. [Evidence CP3](../evidence/cp3-lakehouse.txt)
+- **Đối khớp 3 tầng, OpenLineage & Qdrant**: `confirmed_total_vnd = SUM(amount_vnd) WHERE status IN ('confirmed', 'paid')`; với `C-1001`, `GET /facts/C-1001` == `serving.account_features` == SQL trực tiếp `erp.orders` (`16` đơn, `1.418.000.000` VND, `gold_version=5`); 7 prefix trên MinIO `lake` (`bronze/`, `silver/`, `gold/`, `manifests/`, `lineage/`, `contracts/`, `quarantine/`) đều có sự kiện OpenLineage (`START`/`COMPLETE`/`FAIL` kèm `rowCount`); `docs_embed` nạp đủ `43` điểm 384 chiều vào Qdrant `docs`. [Evidence CP3](../evidence/cp3-lakehouse.txt) · [Evidence CP4, phần 3](../evidence/cp4-gateway-mcp-a2a.txt)
 
 ## 6. An toàn
 
@@ -194,6 +196,9 @@ Các lỗi dưới đây được ghi trong quá trình triển khai và tích h
 | 11 | `make up` CP7 dừng ở bước tải model dù model đã cache | Python trên Windows dùng CP1252 khi ghi dòng tiếng Việt vào pipe | Chạy lệnh tải model với `-X utf8` | [Evidence CP7](../evidence/cp7-clean-run.txt) |
 | 12 | Dựng sạch, collection Qdrant `docs` có 0 tài liệu | Scheduler chạy `docs_embed` trước khi virtual key embedding tồn tại và hết retry; Bronze không đổi khiến lượt kế tiếp bị bỏ qua | Đợi `register-cdc` và `litellm-init` rồi mới bắt đầu scheduler; chạy lại DAG tài liệu sau lượt lỗi | [Evidence CP7](../evidence/cp7-clean-run.txt) |
 | 13 | Lần kiểm tra lặp thứ ba mất trace trong khi Langfuse Web tự khởi động lại | V8 hết heap, log ghi JavaScript heap out of memory | Cấp 2560 MiB cho container và đặt old-space 1536 MiB; đợi qua lỗi HTTP tạm thời rồi xác minh trace | [Evidence CP7](../evidence/cp7-clean-run.txt) |
+| 14 | `docker pull minio/minio:RELEASE.2025-02-28T09-55-16Z` và `quay.io/minio/*` trả `pull access denied` | Image MinIO cũ bị gỡ/hạn chế quyền truy cập công khai trên registry | Chuyển sang mirror S3-compatible ghim phiên bản `coollabsio/minio:RELEASE.2025-04-22T22-12-26Z` và tạo bucket qua Python AWS SigV4 (`scripts/init_minio_buckets.py`), bỏ phụ thuộc `minio/mc` | [Evidence CP1](../evidence/cp1-core.txt) |
+| 15 | Container `minio` kẹt `starting` rồi unhealthy | Image MinIO mới không cài sẵn `curl` nên lệnh healthcheck `curl -fsS` lỗi `command not found` | Đổi healthcheck của `minio` sang `mc ready local` (đã kiểm tra có sẵn `/usr/bin/mc` trong container) | [Evidence CP1](../evidence/cp1-core.txt) |
+| 16 | `POST /steps/gold` trả HTTP 500 `'pyarrow.lib.Table' object has no attribute 'read_all'` | Trong `duckdb==1.2.1`, `.arrow()` trả trực tiếp `pyarrow.Table` thay vì `RecordBatchReader` | Bỏ `.read_all()` sau `.arrow()` ở các hàm đọc DuckDB trong `pipeline/app.py` | `pipeline/app.py` |
 
 Bài học kiểm thử: bộ kiểm injection ban đầu báo FAIL giả vì tìm chuỗi `"R-"` (khớp với `DOC-VENDO**R-**07`); đã đổi sang regex
 mã yêu cầu thật `\bR-\d{6,}`.
@@ -210,6 +215,6 @@ mã yêu cầu thật `\bR-\d{6,}`.
 
 | Thành viên | Phạm vi | Mốc trên GitHub |
 |---|---|---|
-| Thanh Tùng (`thanhtung578804`) | Postgres/MinIO/Qdrant, CDC, bộ dữ liệu, Lakehouse, Airflow và contract | PR #2, #6, #7 |
+| Thanh Tùng (`thanhtung578804`) | Postgres/MinIO/Qdrant, CDC, bộ dữ liệu, Lakehouse, Airflow và contract | PR #2, #4, #6, #7, hoàn thiện CP3/báo cáo |
 | Phùng Quang Trà (`phungtr`) | LiteLLM/vLLM, MCP, A2A, metrics, SLO, Grafana và bằng chứng tích hợp | PR #3, #5, #8, #9 |
-| Nguyễn Trọng Truyền (`truien`) | Compose readiness, Agent API, Sandbox, Langfuse và bộ kiểm tích hợp CP7 | PR #10, #11, nhánh `feat/cp7-integration` |
+| Nguyễn Trọng Truyền (`truien`) | Compose readiness, Agent API, Sandbox, Langfuse và bộ kiểm tích hợp CP7 | PR #10, #11, #12 |
