@@ -130,3 +130,96 @@ analyst `read_erp`/`query_gold` -> 200, tool lạ -> 404, không token -> 401.
 - Langfuse (trace `agent-chat` + span tool, trace LiteLLM): chưa có `langfuse-web/worker`, `clickhouse`, `redis` (Vai 3);
   sau đó bật callback Langfuse trong `litellm/config.yaml` (Vai 2). RAM còn ~3,2 GiB cho cụm này.
 - `AvailabilityLow`/`LatencyP95High` mới kiểm chiều không báo với dữ liệu thật; chiều báo đã kiểm bằng promtool (AvailabilityLow).
+
+## Part 3: Callback Langfuse phía LiteLLM (Vai 2)
+Timestamp (local): 2026-12-16 20:09 +07:00
+Commit nền: phungquangtra 8d14c94 (đã merge main 4347351: Langfuse 3.227.1 của PR #11, CP7 của PR #12).
+Máy: Docker Desktop 29.1.3, 16 CPU, 11,68 GiB RAM (`make verify` cảnh báo < 12 GiB). `.env` cũ thiếu 8 biến `LANGFUSE_*`
+-> `make init-env` sinh thêm (giữ 21 biến cũ). `make up` -> `[up] Ready: 26 Compose services.`
+
+### 3.1 Cấu hình
+- `litellm/config.yaml`: `callbacks: ["prometheus", "langfuse_otel"]`, `turn_off_message_logging: true`.
+- `compose/core.yml` (service `litellm`): `LITELLM_OTEL_V2=true`, `OTEL_TRACES_SAMPLER=parentbased_always_off`,
+  `OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=no_content`, `OTEL_SERVICE_NAME=litellm`,
+  `LANGFUSE_HOST=http://langfuse-web:3000`, `LANGFUSE_PUBLIC_KEY` / `LANGFUSE_SECRET_KEY` từ `.env`.
+- Vì sao V2 (đọc mã nguồn litellm 1.111.0): đường V1 (`LangfuseOtelLogger.set_langfuse_otel_attributes`) luôn ghi `messages`
+  vào `langfuse.observation.input` và response vào `output`, không xét `message_logging`. agent-api gửi `traceparent`, nên span
+  V1 nằm trong trace `agent-chat` và `verify_traces` hỏng ở `assert not any(item.get("input") or item.get("output") ...)`.
+  V2 mặc định `no_content`: `messages_in`, `choices_out` rỗng -> không có input/output.
+- Không dùng `LITELLM_OTEL_LANGFUSE_SPAN_SCOPE=llm_only`: chế độ này gửi span model như gốc trace (parent=None) và gắn
+  `langfuse.trace.name` = tên span, có thể ghi đè tên `agent-chat`. Giữ mặc định `full`.
+- Sampler: lần chạy đầu (chưa có sampler), job nền của LiteLLM (ghi spend vào Postgres) tạo trace 1 span mỗi phút
+  (`postgres.upsert LiteLLM_DailyUserSpend`, `postgres.select LiteLLM_SpendLogDelivery`, ...): phần lớn 40 trace gần nhất
+  là loại này. Sau khi thêm `parentbased_always_off` (20:06): 0 trace nền; chỉ request mang `traceparent` sampled được ghi.
+
+### 3.2 Kiểm
+- `python -X utf8 -B scripts/cp6_smoke.py` (20:07) -> exit 0: PASS one trace per turn, tool parentage and no prompt, payload
+  or credentials in traces; Prometheus 10/10, 9/9 rule; Grafana 19/19 panel có dữ liệu.
+- Trace `abae9dcd78c49d8a71d51758b54e8c37` (session `viewer:cp6-cb0a50310418`): 49 observation = 4 của agent-api + 45 của
+  LiteLLM (26 `postgres.select`). Cấu trúc (lần chạy đầu, trace `fb5b0c8d8f4e2b46c327dcf730f6f16c`, giống hệt):
+```
+agent-chat [AGENT] (agent-api)
+  CHAT [CHAIN] (agent-api)
+    POST /v1/chat/completions [GENERATION] (litellm)
+      auth /v1/chat/completions -> postgres.select ...
+      route llm [GENERATION]
+      chat llm [GENERATION]           model=llm, usage, cost
+    TOOL read_crm [TOOL] (agent-api)
+      POST /mcp (litellm)
+        auth /mcp/, postgres.select LiteLLM_MCPServerTable / LiteLLM_MCPServerOAuthClient / LiteLLM_Config ...
+        mcp_data-read_crm [TOOL]
+        read_crm [TOOL] -> MCP send initialize / tools/list / tools/call read_crm
+    POST /v1/chat/completions ... (litellm)
+    TOOL run_python [TOOL] (agent-api)
+    POST /v1/chat/completions ... (litellm)
+```
+- Mọi observation và trace: input/output rỗng. Chỉ `chat llm` mang usage + cost (`POST` và `route` có usage 0), nên Langfuse
+  không cộng chi phí 3 lần: trace `e1f29db2adb50f093b44894cecc8f772` totalCost 0.00042435 = 0.00020895 + 0.00021540.
+- Metadata của `chat llm`: `gen_ai.*` (model, tham số, token, finish_reasons), định nghĩa tool (tên, mô tả, schema),
+  `litellm.api_key.hash`, `user_api_key_alias`; không có header, JWT hay khóa.
+- `make test`: run `a816c9ad` (trước sampler) và `d1ae1cdc` (sau sampler, 20:06:51) đều 10/10. `make verify`: CP1–CP6 PASS.
+- RAM sau `make test`: tổng container 9,3 GiB; langfuse-web 1,05 / 2,5 GiB, litellm 0,93 / 2 GiB; langfuse-web 0 lần restart.
+
+### 3.3 research-agent chuyển tiếp `traceparent` (20:16)
+- Trước: research-agent gọi LiteLLM không kèm `traceparent` -> lời gọi `llm` của nó là gốc trace và bị sampler bỏ.
+- `research_agent/server.py`: lấy `traceparent`/`tracestate` từ `context.call_context.state["headers"]` (a2a-sdk 1.4.1 đặt header
+  HTTP ở đó), kiểm định dạng W3C (`00-<32 hex>-<16 hex>-<2 hex>`; `tracestate` chỉ ký tự in được, <= 512) rồi gửi kèm
+  `/v1/chat/completions`. Kiểm hàm trong container: hợp lệ -> giữ; thiếu, chữ hoa, `ff-...`, chèn `\r\n` -> bỏ.
+- `pytest -k a2a` -> 1 passed. Trace `06cca6575d4ec822b0ab7a62f76b023b` (session `analyst:cp7-cc56069f19ba4a4eb37d3e5330f24cec`):
+```
+agent-chat
+  CHAT
+    POST /v1/chat/completions (litellm)        agent-api chọn tool
+    TOOL ask_research_agent
+      POST /v1/chat/completions (litellm)      research-agent tổng hợp tài liệu
+    POST /v1/chat/completions (litellm)        agent-api trả lời
+```
+
+### 3.4 Bucket histogram `day28_agent_chat_seconds` và `LatencyP95High` (20:20–20:26)
+- Phát hiện khi viết kịch bản promtool cho chiều bắn: agent-api tạo `Histogram` không khai `buckets`, nên bucket hữu hạn cao nhất
+  là 10 s. Đo thật: `/metrics` có `le` tới `10.0` rồi `+Inf`; `histogram_quantile(0.95, ...[1h])` = **10** đúng bằng cận trên,
+  dù `test_multi_step_account_review` mất ~21 s. `latency_p95_5m > 20` không bao giờ đúng -> `LatencyP95High` không thể bắn,
+  panel p95 của agent-api cũng bị chặn ở 10.
+- Sửa: `AGENT_CHAT_BUCKETS = (0.5, 1, 2.5, 5, 7.5, 10, 15, 20, 30, 45, 60, 90, 120)` trong `shared/metrics.py`; `agent_api/app.py`
+  dùng `Histogram(..., buckets=AGENT_CHAT_BUCKETS)`. Sau `make up`: `/metrics` có đủ 13 bucket + `+Inf`.
+- `observability/prometheus/tests/slo_test.yaml` thêm 2 kịch bản (promtool trong image `prom/prometheus:v3.5.0`):
+  6. chat ~25 s, 10 chat/phút -> `latency_p95_5m` = 29,5; phút 4 chưa bắn (pending), phút 10 bắn
+     `p95 thời gian chat 5m = 29.5s (> 20s)`.
+  7. chat chậm nhưng 1 chat/2 phút (`chats_5m` = 2,5 < 5) -> không bắn.
+  `promtool check rules` -> `SUCCESS: 9 rules found`; `promtool test rules` -> `SUCCESS`.
+  Kiểm chiều thất bại: bản sao bỏ bucket 20 và 30 (giống bucket cũ) -> `FAILED`: got `latency_p95_5m` = 1E+01, không có alert.
+- Ngay sau khi tạo lại agent-api, `latency_p95_5m` lên 120 trong ~5 phút: series `le="10.0"`/`"+Inf"` giữ số đếm trước khi đổi
+  bucket còn các bucket mới (15–120) mới bắt đầu đếm, nên `+Inf` > `120.0`. Hết khi cửa sổ 5m qua mốc đổi; 20:26:
+  `latency_p95_5m` = **15,65 s** (trước đây không thể vượt 10).
+
+### 3.5 Kiểm cuối trên mã cuối cùng (20:23–20:27)
+- `make test` run `c19bdbe9`: 10/10 (104,7 s). `make verify`: CP1–CP6 PASS (cảnh báo RAM Docker 11,68 GiB < 12 GiB).
+- `cp6_smoke.py`: PASS trace (một trace mỗi lượt, quan hệ cha con tool, không prompt/payload/secret), Prometheus 10/10, 9/9 rule;
+  Grafana 18/19 panel (trống: Alert đang bắn). `cp6_check.py`: ĐẠT. `make secret-scan`: PASS.
+
+### 3.6 Còn lại
+- Mỗi lời gọi MCP qua gateway kèm ~26 span `postgres.select` (auth + tra cấu hình MCP). V2 không có tùy chọn bỏ span datastore
+  cho exporter của operator (`LITELLM_OTEL_EXCLUDED_SERVICES` chỉ áp cho destination của key/team).
+- Gọi tool trực tiếp qua agent-api (ngoài chat) tạo trace không tên chỉ có span LiteLLM: agent-api gửi `traceparent` với span
+  cha không được export.
+- mcp-knowledge gọi `embed` không kèm `traceparent` -> không có trong trace. `LatencyP95High` chưa diễn tập với tải thật.

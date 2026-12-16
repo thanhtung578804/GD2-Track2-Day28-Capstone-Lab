@@ -107,9 +107,12 @@ Kiểm lại một lệnh: `python -X utf8 -B scripts/cp6_check.py` (target, rul
   Đã kiểm: nguồn đứng yên 18,7 phút, panel độ tươi chuyển đỏ nhưng **không có alert nào**; `PipelineStalled` vẫn `inactive` vì bronze ok 15,1 lần / 15 phút.
 - `or vector(0)`: khi pipeline chết, series biến mất; không có vế này thì `PipelineStalled` không bao giờ bắn.
 - Kiểm tĩnh: `promtool check rules` -> `SUCCESS: 9 rules found`; `promtool test rules tests/slo_test.yaml` -> `SUCCESS`
-  (5 kịch bản: nhàn rỗi -> không báo; pipeline chết -> `PipelineStalled`; contract 422 -> `PipelineErrors`;
-  target down -> `ScrapeDown`; không có chat -> không báo, 50% chat lỗi với đủ lưu lượng -> `AvailabilityLow`.
-  `LatencyP95High` mới kiểm chiều không báo).
+  (7 kịch bản: nhàn rỗi -> không báo; pipeline chết -> `PipelineStalled`; contract 422 -> `PipelineErrors`;
+  target down -> `ScrapeDown`; không có chat -> không báo, 50% chat lỗi với đủ lưu lượng -> `AvailabilityLow`;
+  chat ~25 s với 10 chat/phút -> p95 = 29,5 s, `LatencyP95High` pending ở phút 4 và bắn ở phút 10; chat chậm nhưng ít
+  (`chats_5m` < 5) -> không báo). Kiểm chiều thất bại: bản sao chỉ có bucket tới 10 s -> `FAILED` (p95 = 10, không bắn).
+- Histogram `day28_agent_chat_seconds` dùng bucket `AGENT_CHAT_BUCKETS` trong `shared/metrics.py` (0,5 … 20, 30 … 120 s).
+  Bucket mặc định của prometheus_client dừng ở 10 s nên p95 không bao giờ vượt 10 và `LatencyP95High` không thể bắn (mục 9, lỗi 20).
 
 ### 7.3 Alert đã thử kích hoạt (drill 2026-12-15, script ghi trạng thái mỗi 10 s qua `/api/v1/alerts`)
 | Thời điểm | Sự kiện |
@@ -126,7 +129,8 @@ Kiểm lại một lệnh: `python -X utf8 -B scripts/cp6_check.py` (target, rul
 - `PipelineErrors` không bắn trong drill (pipeline tắt thì không tự đếm lỗi): kịch bản contract 422 kiểm ở CP3 (`evidence/cp3-lakehouse.txt` mục 2) và trong promtool test.
 - Với lưu lượng chat thật (`scripts/cp5_smoke.py`, 23:52–23:53): `availability_1h` = 1.0, `chats_1h` = 15 (đủ ngưỡng >= 10),
   `latency_p95_5m` = 6,56 s -> `AvailabilityLow` và `LatencyP95High` đều `inactive`, đúng. Chiều **bắn** của `AvailabilityLow`
-  mới kiểm bằng promtool (50 % chat lỗi); `LatencyP95High` chưa kiểm chiều bắn (cần làm chậm agent-api > 20 s trong 5 phút).
+  và `LatencyP95High` đã kiểm bằng promtool (mục 7.2); chưa diễn tập với tải thật (cần chat chậm > 20 s liên tục 5 phút).
+- Sau khi đổi bucket (2026-12-16 20:26), `latency_p95_5m` đo được 15,65 s với lưu lượng `make test`; trước đó giá trị bị chặn ở 10.
 
 ### 7.4 Grafana (dashboard `day28-overview`, 19 panel, provisioning bằng file)
 - Kiểm từng panel bằng chính truy vấn của panel (19:54): **16/19 panel có dữ liệu thật**.
@@ -145,7 +149,7 @@ Trên project sạch CP7, Prometheus có **10/10 target UP**, **9/9 rule khỏe*
 ### 7.5 Trace
 - Langfuse 3.227.1 chạy ở `127.0.0.1:28109` với ClickHouse, Redis có mật khẩu, Postgres và bucket MinIO `langfuse`. Dự án và API key được khởi tạo từ môi trường.
 - Hai lượt chat trên cùng thread tạo đúng hai trace `agent-chat` có cùng `sessionId` theo mẫu `<user>:<thread>`. Mỗi trace có span `CHAT` và span con cho từng công cụ. Các span lưu trạng thái và thông tin tương quan. Bài kiểm qua API xác nhận trace không chứa prompt, payload hoặc secret. Xem [ảnh trace](../evidence/cp6-langfuse.png) và [log kiểm tra](../evidence/cp6-agent-tracing.txt).
-- `agent-api` truyền `traceparent` của span hiện hành sang LiteLLM. Vai 2 phụ trách bật và kiểm tra callback Langfuse trong `litellm/config.yaml` để thu trace phía gateway.
+- `agent-api` truyền `traceparent` của span hiện hành sang LiteLLM. Callback `langfuse_otel` của LiteLLM (OTel V2, `no_content`) gửi span của gateway vào **cùng trace** `agent-chat`: lời gọi `/v1/chat/completions` nằm dưới `CHAT`, lời gọi `/mcp` nằm dưới `TOOL <tên>`. Span của LiteLLM không có input/output; chỉ span `chat llm` mang token và chi phí, nên Langfuse không cộng chi phí nhiều lần. Sampler `parentbased_always_off` chỉ ghi request có `traceparent`, nên job nền của LiteLLM không tạo trace rác. research-agent chuyển tiếp `traceparent` nhận qua A2A, nên lời gọi `llm` của nó nằm dưới `TOOL ask_research_agent`. Với callback bật, `cp6_smoke.py` và `make test` (10/10) đều đạt. Xem `evidence/cp6-observability.txt` Part 3.
 
 ---
 
@@ -213,6 +217,8 @@ Các lỗi dưới đây được ghi trong quá trình triển khai và tích h
 | 13 | Lần kiểm tra lặp thứ ba mất trace trong khi Langfuse Web tự khởi động lại | V8 hết heap, log ghi JavaScript heap out of memory | Cấp 2560 MiB cho container và đặt old-space 1536 MiB; đợi qua lỗi HTTP tạm thời rồi xác minh trace | [Evidence CP7](../evidence/cp7-clean-run.txt) |
 | 17 | Grafana: panel ngân sách có 1 đường không tên `+Inf`; panel chi phí theo model có 8 đường `MCP: mcp_data-read_crm`… luôn = 0 | Master key (không có `max_budget`) cũng xuất metric ngân sách; LiteLLM v1.111 ghi mỗi lần gọi tool qua `/mcp/` thành 1 "model". Chỉ lộ ra khi có lưu lượng thật từ agent-api | Lọc `{api_key_alias!=""}` và `{model!~"MCP: .*"}` trong truy vấn panel; Grafana tự nạp lại file | cp6 2.3 |
 | 18 | Script kiểm CP4 in FAIL nhưng lệnh vẫn thành công | Script chỉ in tổng kết, không đặt mã thoát -> luôn exit 0; `make test`/CI sẽ báo xanh dù có ca hỏng (Vai 3 phát hiện khi review PR #9) | Kết thúc bằng `raise SystemExit(0 if results and all(results) else 1)` (chặn cả danh sách rỗng); kiểm 2 chiều: đạt -> 0, chèn 1 ca FAIL -> 1. Áp dụng cho cả script mới (`cp4_backend_authz.py`, `cp6_check.py`) | cp4 3.6 |
+| 19 | Bật callback `langfuse_otel`: Langfuse nhận mỗi phút nhiều trace 1 span (`postgres.upsert LiteLLM_DailyUserSpend`, `postgres.select LiteLLM_SpendLogDelivery`…), lấn át trace `agent-chat` | OTel V2 ghi cả span của job nền ghi spend vào Postgres; các span này không thuộc request nào nên thành gốc trace | `OTEL_TRACES_SAMPLER=parentbased_always_off`: chỉ ghi request mang `traceparent` sampled từ agent-api. Sau đó 0 trace nền, `cp6_smoke.py` và `make test` vẫn đạt | cp6 3.1 |
+| 20 | `LatencyP95High` không thể bắn: `latency_p95_5m` trong 1 giờ đo đúng 10 dù có chat 21 s | Histogram `day28_agent_chat_seconds` dùng bucket mặc định của prometheus_client (tối đa 10 s): chat chậm hơn rơi vào `+Inf`, `histogram_quantile` trả cận trên bucket hữu hạn cao nhất là 10, không bao giờ > 20 | `AGENT_CHAT_BUCKETS` (0,5 … 20, 30, 45, 60, 90, 120) trong `shared/metrics.py`, agent-api dùng hằng này; thêm 2 kịch bản promtool. Sau đó p95 đo được 15,65 s, `make test` 10/10 | cp6 3.4 |
 
 Bài học kiểm thử: bộ kiểm injection ban đầu báo FAIL giả vì tìm chuỗi `"R-"` (khớp với `DOC-VENDO**R-**07`); đã đổi sang regex
 mã yêu cầu thật `\bR-\d{6,}`.
@@ -222,7 +228,8 @@ mã yêu cầu thật `\bR-\d{6,}`.
 ## 10. Hạn chế chưa làm / chưa kiểm chứng
 
 - Máy tích hợp dùng Docker Desktop với `runc`; runtime gVisor và Apple Silicon chưa được kiểm. Các chạy CP7 dùng OpenAI qua alias `llm`.
-- Trace chương trình đã kiểm qua API Langfuse. Callback thu trace phía LiteLLM, nối trace liên dịch vụ và kịch bản kích hoạt `AvailabilityLow`/`LatencyP95High` với tải thật vẫn là các mục cần xác nhận.
+- Trace phía LiteLLM đã nối vào trace `agent-chat` (mục 7.5), kể cả lời gọi `llm` của research-agent. Lời gọi embedding của mcp-knowledge chưa mang `traceparent` nên không có trong trace. Mỗi lời gọi MCP qua gateway kèm khoảng 26 span `postgres.select` mà LiteLLM V2 không cho lọc.
+- `AvailabilityLow`/`LatencyP95High` đã kiểm chiều bắn bằng promtool; chưa diễn tập với tải thật.
 - Thời gian chờ dữ liệu ở `make test` phụ thuộc nhịp Airflow và việc provider LLM có thể truy cập.
 
 ## 11. Đóng góp từng thành viên

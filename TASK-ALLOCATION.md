@@ -124,36 +124,36 @@ Kèm `profiles`: `core`, `data`, `agents`, `observability` để laptop cá nhâ
 **Phạm vi sở hữu**: `shared/` (auth & metrics helper), `vllm-embedding`, `litellm`, `mcp-data`, `mcp-knowledge`, `mcp-actions`, `research-agent`, `prometheus`, `grafana`.
 
 #### Checklist kỹ thuật
-- [ ] **Thư viện dùng chung (`shared/`) — làm đầu tiên để Vai 1 & Vai 3 dùng**:
+- [x] **Thư viện dùng chung (`shared/`) — làm đầu tiên để Vai 1 & Vai 3 dùng**:
   - `shared/auth`: `issue(sub, role, ttl)` & `verify(token)` dùng thuật toán cố định `HS256` (**cấm `none`**), `iss="vin-day28"`, bắt buộc có `exp`, `sub`, `role` thuộc tập `{viewer, analyst, admin, research}`.
   - Định nghĩa ma trận `TOOL_ROLES` đúng theo [docs/API-SPEC.md](docs/API-SPEC.md) và helper map `min_role` (`viewer < analyst < admin`) cho truy vấn Qdrant.
   - `shared/metrics`: hằng số tên metric chuẩn xác để toàn repo không gõ sai tên.
-- [ ] **Embedding Serving (`vllm-embedding`) & `make models`**:
+- [x] **Embedding Serving (`vllm-embedding`) & `make models`**:
   - Script tải model đa ngôn ngữ 384 chiều (vd. `paraphrase-multilingual-MiniLM-L12-v2`) vào `./models` (chỉ tải 1 lần).
   - Container `vllm/vllm-openai-cpu:v0.35.0` (mạng nội bộ `models` không có Internet, không publish port, `mem_limit: 5G`, `--runner pooling --served-model-name embed --max-model-len 512`, mount `./models` chỉ đọc, `start_period >= 30s`).
   - *(Nếu laptop chạy Apple Silicon/arm64 gặp lỗi giả lập, chuẩn bị cấu hình dự phòng dùng Text Embeddings Inference nói chuẩn `/v1/embeddings`, giữ nguyên alias `embed` & 384 chiều, ghi rõ vào báo cáo.)*
-- [ ] **LiteLLM Gateway (`ghcr.io/berriai/litellm:v1.111.0`, DB `litellm`, `127.0.0.1:28108`, `mem_limit: 2G`)**:
+- [x] **LiteLLM Gateway (`ghcr.io/berriai/litellm:v1.111.0`, DB `litellm`, `127.0.0.1:28108`, `mem_limit: 2G`)**:
   - Khai báo alias `llm` lấy key & tên model từ biến môi trường (`LLM_API_KEY`, `LLM_MODEL` — không hardcode vào YAML), kèm `model_info` cost nếu model chưa có trong bảng giá nội bộ.
   - Khai báo alias `embed` trỏ `vllm-embedding` (`mode: embedding`, chi phí 0).
   - Khai báo `mcp_servers` gom 3 MCP server sau một endpoint `/mcp`, chuyển tiếp JWT người dùng qua header `x-mcp-<server>-authorization`.
   - Tạo virtual keys có `max_budget` riêng cho `agent-api` (~1.0 USD) và `research-agent` (~0.5 USD).
   - Bật callbacks `prometheus` + `langfuse` (OTel).
-- [ ] **3 MCP Server (Python, MCP SDK, streamable HTTP `/mcp`, `mem_limit: 384M` mỗi server)**:
+- [x] **3 MCP Server (Python, MCP SDK, streamable HTTP `/mcp`, `mem_limit: 384M` mỗi server)**:
   - Cả 3 server đều **tự verify JWT** từ header HTTP `Authorization` (không tin tham số tool hay backend), kiểm tra `TOOL_ROLES`, validate tham số đầu vào, expose `/health` và `/metrics`, viết **docstring rõ ràng** cho từng tool:
   - `mcp-data` (`127.0.0.1:28112`): `describe_dataset(name?)`, `read_crm(account_id?, region?, segment?, limit?)`, `read_erp(account_id?, kind=orders|credit_requests, status?, limit?)` *(cấm `viewer`)*, `query_gold(view=account_facts|region_summary, account_id?)` *(kèm `gold_version`)*, `get_lineage(limit)`.
   - `mcp-knowledge` (`127.0.0.1:28113`): `search_documents(query, top_k, category?)` (embed câu hỏi qua `POST litellm/v1/embeddings` model `embed`, lọc `min_role` **ngay trong filter của Qdrant**), `get_document(doc_id)` (cũng kiểm tra `min_role`).
   - `mcp-actions` (`127.0.0.1:28114`): `create_credit_request(account_id, requested_vnd, reason, idempotency_key)` *(cấm `viewer`)*: kiểm tra `0 < requested_vnd <= 5.000.000.000`, `idempotency_key` dài 8–80 ký tự, kiểm tra `account_id` tồn tại, sinh `id = R-<số>` **xác định từ `idempotency_key`**, idempotent (gọi lại trả `{request_id, status, created: false, idempotent_replay: true}`).
-- [ ] **Research Agent (`research-agent`, A2A SDK, `127.0.0.1:28111`, `mem_limit: 384M`)**:
+- [x] **Research Agent (`research-agent`, A2A SDK, `127.0.0.1:28111`, `mem_limit: 384M`)**:
   - `GET /.well-known/agent-card.json` công khai (name, description, url, skills `[policy-research]`, capabilities).
   - `POST /` JSON-RPC yêu cầu `Authorization: Bearer <A2A_TOKEN>`.
   - Luồng xử lý ([pseudocode/05-sandbox-a2a.md](pseudocode/05-sandbox-a2a.md)): `working` -> tự cấp JWT `role="research"` (`ttl=120`) -> gọi `mcp-knowledge.search_documents(question, top_k=4)` -> gọi LiteLLM `llm` (`temperature=0`, chỉ dùng tài liệu tìm được, <= 5 câu, trích `[DOC-...]`) -> xuất artifact `answer` và `sources` -> `completed` (mọi lỗi -> `failed` kèm thông điệp, không treo). Expose `/health` và `/metrics` (`day28_a2a_tasks_total{outcome}`).
-- [ ] **Prometheus (`prom/prometheus:v3.5.0`, `127.0.0.1:28106`, `mem_limit: 512M`)**:
+- [x] **Prometheus (`prom/prometheus:v3.5.0`, `127.0.0.1:28106`, `mem_limit: 512M`)**:
   - Scrape đủ **10 targets** (`agent-api`, `litellm` tại `/metrics/`, 3 MCP server, `pipeline`, `research-agent`, `sandbox-runner`, `qdrant`, `prometheus`), `scrape_interval: 10s`.
   - Viết `slo.yaml` với 5 rules: `availability_1h`, `latency_p95_5m`, `PipelineStalled` (dựa trên nhịp tim `bronze` ok trong 15 phút), `PipelineErrors`, `ScrapeDown`.
-- [ ] **Grafana (`grafana/grafana:12.1.1`, `127.0.0.1:28105`, `mem_limit: 512M`)**:
+- [x] **Grafana (`grafana/grafana:12.1.1`, `127.0.0.1:28105`, `mem_limit: 512M`)**:
   - Provisioning datasource Prometheus tự động qua file YAML.
   - Provisioning dashboard >= **12 panels** có dữ liệu thật (target up/down, chi phí LLM, phiên bản Gold, độ tươi/CDC delay, độ trễ p95 agent vs LiteLLM, token vào/ra, gọi tool theo tên, tool bị từ chối theo vai trò, sandbox runs...).
-- [ ] **Bằng chứng & Báo cáo**:
+- [x] **Bằng chứng & Báo cáo**:
   - Chụp log thật cho `evidence/cp1-core.txt` (phần vLLM/LiteLLM), `evidence/cp4-gateway-mcp-a2a.txt`, `evidence/cp6-observability.txt` (10/10 target UP, test tắt `pipeline` để kích hoạt alert rồi bật lại, ảnh chụp dashboard Grafana).
   - Viết **Mục 7 (Quan sát - Metrics/SLO/Grafana)**, **Mục 8 (Chi phí LLM)** và >= 2 lỗi thật ở **Mục 9** trong `submission/REPORT.md`.
 
