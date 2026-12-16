@@ -25,11 +25,11 @@ from agent_api.backends import Backends, Caller, ToolError
 from agent_api.tracing import langfuse_tracer, observation, record_outcome, trace_attributes
 from agent_api.workflow import SYSTEM_PROMPT, build_agent, report_denial, response_messages
 from shared.auth import AuthError, ForbiddenError, TOOL_ROLES, bearer_token, can_use_tool, issue, verify
-from shared.metrics import AGENT_CHAT_SECONDS, AGENT_CHATS_TOTAL, CHAT_OUTCOMES
+from shared.metrics import AGENT_CHAT_BUCKETS, AGENT_CHAT_SECONDS, AGENT_CHATS_TOTAL, CHAT_OUTCOMES
 
 LOG = logging.getLogger(__name__)
 CHAT_COUNT = Counter(AGENT_CHATS_TOTAL, "Agent chat requests by outcome", ["outcome"])
-CHAT_DURATION = Histogram(AGENT_CHAT_SECONDS, "Agent chat request duration")
+CHAT_DURATION = Histogram(AGENT_CHAT_SECONDS, "Agent chat request duration", buckets=AGENT_CHAT_BUCKETS)
 for outcome in CHAT_OUTCOMES:
     CHAT_COUNT.labels(outcome).inc(0)
 

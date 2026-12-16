@@ -40,7 +40,11 @@ mcp_servers:
     auth_type: bearer_token
 
 litellm_settings:
-  callbacks: ["prometheus"]
+  # langfuse_otel: trace phía gateway gửi OTLP tới Langfuse (biến LANGFUSE_* và LITELLM_OTEL_V2 trong compose/core.yml).
+  # Chỉ dùng đường OTel V2: đường cũ (V1) luôn ghi prompt/response vào observation, trái quy ước trace chỉ có metadata.
+  callbacks: ["prometheus", "langfuse_otel"]
+  # Lớp chặn thứ hai: callback nào cũng chỉ thấy nội dung đã bị che, kể cả khi V2 không khởi tạo được.
+  turn_off_message_logging: true
   # Bản v1.111 mặc định bắt auth cho /metrics -> Prometheus nhận 401. Theo quy ước nhóm (docs/DECISIONS.md mục 7)
   # /metrics không cần token (chỉ trong mạng compose + 127.0.0.1); không đưa master key cho Prometheus.
   require_auth_for_metrics_endpoint: false
