@@ -37,7 +37,9 @@ Phần Vai 3 chạy bằng `make up`. Langfuse tại `http://127.0.0.1:28109` kh
 Chạy `python scripts/cp6_smoke.py` khi các service sẵn sàng. Script gửi hai lượt chat đọc/tính toán trên cùng thread, đối chiếu quan hệ giữa trace, `CHAT` và các span công cụ qua API Langfuse, rồi kiểm target, rule và dữ liệu panel qua Prometheus. Trace chỉ lưu trường tương quan và trạng thái. URL để kiểm tra ảnh nằm ở các dòng `TRACE_URL=`.
 
 ## CP7 · Tích hợp và bàn giao
-`make up` từ máy trống (xóa volume) -> `make test` đạt 10/10 ba lần liên tiếp; không có khóa trong log; báo cáo, demo. Xem [SUBMISSION.md](../SUBMISSION.md).
+`make up` từ máy trống hoặc từ project với volume mới. Chạy `make test` đạt 10/10 ba lần liên tiếp, kiểm tra khóa trong log rồi hoàn tất báo cáo và demo. Xem [SUBMISSION.md](../SUBMISSION.md).
+
+Có thể thử lần khởi động sạch bằng một project Compose mới với `make up PROJECT=vin-day28-cp7`, sau đó dùng cùng giá trị `PROJECT` trong ba lần `make test`. Chỉ chạy một stack trên dải cổng của lab tại một thời điểm. Ghi ID, thời gian và kết quả từng lần, kèm kiểm tra `make verify`, `make secret-scan` và [log CP7](../evidence/cp7-clean-run.txt).
 
 ## Gợi ý chia thời gian
 CP1–CP2 làm song song theo vai; CP3 và CP4 song song; CP5 cần CP3+CP4; CP6 có thể làm sớm từng phần (thêm metrics ngay khi viết service).

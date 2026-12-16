@@ -1,7 +1,8 @@
 SHELL := /usr/bin/env bash
 .DEFAULT_GOAL := help
 
-COMPOSE := docker compose -p vin-day28 \
+PROJECT ?= vin-day28
+COMPOSE := docker compose -p $(PROJECT) \
 	-f docker-compose.yml \
 	-f compose/core.yml \
 	-f compose/data.yml \
@@ -10,7 +11,7 @@ COMPOSE := docker compose -p vin-day28 \
 	-f compose/observability.yml
 COMPOSE_ALL := $(COMPOSE) --profile core --profile data --profile agents --profile observability
 
-PYTHON := $(shell command -v python3 2>/dev/null || command -v python 2>/dev/null || echo python3)
+PYTHON := $(shell (python3 --version >/dev/null 2>&1 && command -v python3) || command -v python || echo python3)
 PROFILE ?= all
 READY_TIMEOUT ?= 300
 
@@ -39,10 +40,11 @@ pull:
 	$(PYTHON) scripts/pull_images.py --profile $(PROFILE)
 
 models:
-	$(PYTHON) embedding/download_model.py
+	$(PYTHON) -X utf8 embedding/download_model.py
 
 up: init-env
 	@test -f .llm.env || (echo "ERROR: Thieu .llm.env (copy .llm.env.example -> .llm.env va dien LLM_API_KEY, LLM_MODEL)" && exit 1)
+	$(PYTHON) -X utf8 embedding/download_model.py
 	$(COMPOSE_ALL) up -d --build
 	$(PYTHON) scripts/wait_for_services.py --timeout "$(READY_TIMEOUT)" -- $(COMPOSE_ALL)
 
@@ -54,13 +56,10 @@ status:
 
 verify:
 	$(PYTHON) scripts/check_cp0.py
-	@echo "[verify] TODO (CP1-CP6): Bo sung script kiem chung cho CP1..CP6."
+	$(PYTHON) scripts/verify_checkpoints.py
 
 test:
-	@echo "[test] TODO (CP5/CP7 · Vai 3): Chay pytest bo 10 case chap nhan trong tests/ACCEPTANCE.md."
-	@exit 1
+	$(PYTHON) scripts/run_acceptance.py --project "$(PROJECT)"
 
 secret-scan:
-	@! grep -rnIE --exclude-dir=.git --exclude-dir=volumes --exclude-dir=.venv --exclude="*.env" \
-		"sk-or-|sk-proj-|sk-ant-|BEGIN (RSA|PRIVATE)|password\s*=\s*['\"][^$$]" .
-	@echo "[secret-scan] Khong phat hien khoa/mat khau bi lo."
+	$(PYTHON) scripts/secret_scan.py
