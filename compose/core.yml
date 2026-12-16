@@ -3,7 +3,7 @@
 # - postgres       (CP1.1 · Vai 1, pgvector:pg16, wal_level=logical, không publish port, mem_limit: 1g)
 # - minio          (CP1.2 · Vai 1, 127.0.0.1:28103-28104, buckets: lake, artifacts, langfuse, mem_limit: 800m)
 # - minio-init     (CP1.2 · Vai 1, one-shot tạo 3 bucket, thoát mã 0)
-# - qdrant         (CP1.3 · Vai 1, 127.0.0.1:28107, api-key, mem_limit: 1g)
+# - qdrant         (CP1.3 · Vai 1, 127.0.0.1:28107, api-key, healthcheck /readyz, mem_limit: 1g)
 # - vllm-embedding (CP1   · Vai 2, mạng nội bộ `models`, mount ./models:ro, mem_limit: 5g)
 # - litellm        (CP1   · Vai 2, 127.0.0.1:28108, DB `litellm`, đọc .llm.env, mem_limit: 2g)
 # - litellm-init   (CP1   · Vai 2, one-shot tạo virtual key có ngân sách, thoát mã 0)
@@ -103,7 +103,14 @@ services:
     networks:
       - core-net
       - obs-net
-    # Image Qdrant không có curl: healthcheck được kiểm từ bên ngoài trong script `make up`.
+    # Image Qdrant không có curl/wget nhưng có bash: gửi GET /readyz qua /dev/tcp. /readyz không cần API key
+    # và chỉ trả 200 khi các collection đã nạp xong. `make up` vẫn kiểm thêm API key từ bên ngoài.
+    healthcheck:
+      test: ["CMD", "bash", "-c", 'exec 3<>/dev/tcp/127.0.0.1/6333 && printf "GET /readyz HTTP/1.0\r\n\r\n" >&3 && head -n1 <&3 | grep -q " 200 "']
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
 
   # ---------------------------------------------------------------- Vai 2
   # Embedding 384 chiều, chạy offline từ ./models (make models), chỉ LiteLLM gọi được qua mạng `models`.
