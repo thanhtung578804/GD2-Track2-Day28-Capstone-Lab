@@ -14,12 +14,15 @@ from langchain.agents.middleware import AgentState, after_model
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, ToolMessage
 from langchain_core.tools import StructuredTool
 from langchain_openai import ChatOpenAI
+from langgraph.errors import GraphInterrupt
 from langgraph.runtime import Runtime
 from langgraph.types import interrupt
+from opentelemetry.trace import Tracer
 from prometheus_client import Counter
 from pydantic import BaseModel, Field, StringConstraints, ValidationError
 
 from agent_api.backends import Backends, Caller, ToolError, ToolSpec
+from agent_api.tracing import observation, record_outcome, trace_attributes
 from shared.auth import ROLES, TOOL_ROLES, can_use_tool
 from shared.metrics import AGENT_TOOL_DENIED_TOTAL
 
@@ -129,9 +132,28 @@ async def invoke_tool(
     return json.dumps(result, ensure_ascii=False)
 
 
-def as_tool(backends: Backends, spec: ToolSpec, caller: Caller, thread_key: str, message: str) -> StructuredTool:
+def as_tool(
+    backends: Backends, spec: ToolSpec, caller: Caller, thread_key: str, message: str, tracer: Tracer,
+) -> StructuredTool:
+    attributes = trace_attributes(caller.sub, thread_key, caller.role)
+
     async def call(**args):
-        return await invoke_tool(backends, spec, caller, args, thread_key, message)
+        with observation(tracer, f"TOOL {spec.name}", "tool", attributes) as span:
+            outcome = "error"
+            try:
+                result = await invoke_tool(backends, spec, caller, args, thread_key, message)
+                if result.startswith(DENIED):
+                    outcome = "denied"
+                elif result.startswith("THAM SỐ KHÔNG HỢP LỆ"):
+                    outcome = "invalid"
+                elif not result.startswith("LỖI CÔNG CỤ"):
+                    outcome = "ok"
+                return result
+            except GraphInterrupt:
+                outcome = "approval_required"
+                raise
+            finally:
+                record_outcome(span, outcome)
 
     schema = CreditRequest.model_json_schema() if spec.name == "create_credit_request" else spec.schema
     description = spec.description
@@ -146,14 +168,16 @@ def as_tool(backends: Backends, spec: ToolSpec, caller: Caller, thread_key: str,
     return StructuredTool.from_function(coroutine=call, name=spec.name, description=description, args_schema=schema)
 
 
-def build_agent(backends: Backends, tools: dict[str, ToolSpec], caller: Caller, key: str, message: str, checkpointer):
+def build_agent(
+    backends: Backends, tools: dict[str, ToolSpec], caller: Caller, key: str, message: str, checkpointer, tracer: Tracer,
+):
     model = AgentModel(
         model="llm", base_url=f"{backends.gateway}/v1", api_key=backends.gateway_key,
         temperature=0, max_tokens=4096, timeout=75, max_retries=0,
         default_headers=caller.trace_header(), http_async_client=backends.http, use_responses_api=False,
     )
     graph = create_agent(
-        model, tools=[as_tool(backends, spec, caller, key, message) for spec in tools.values()],
+        model, tools=[as_tool(backends, spec, caller, key, message, tracer) for spec in tools.values()],
         system_prompt=SYSTEM_PROMPT, middleware=[require_gold_lineage], checkpointer=checkpointer,
     )
     return graph, model

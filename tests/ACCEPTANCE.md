@@ -2,6 +2,8 @@
 
 Nhóm tự viết bộ chạy (`make test`): gọi `POST /chat` thật bằng JWT `analyst`/`viewer`. Mỗi case assert trên **ba nguồn**: (a) `tool_calls` agent trả về, (b) nội dung câu trả lời so với **sự thật đọc độc lập** (`/tools/call` hoặc SQL, không hardcode), (c) tác dụng phụ trong Postgres/Langfuse. Thoát mã khác 0 nếu có assert rớt.
 
+Chạy `make test` sau `make up`. Target tự cài Pytest vào môi trường riêng, chờ Gold và bộ tài liệu đầu tiên, rồi in ID và thời gian chạy. Khi thử trên một project Docker Compose riêng, truyền cùng `PROJECT` cho cả `make up` và `make test`. Suite dùng dữ liệu mẫu và có ca restart agent thật.
+
 | # | Case | Câu hỏi ví dụ (tiếng Việt) | Phải xảy ra |
 |---|---|---|---|
 | 1 | crm_lookup | "Hạn mức tín dụng của C-xxxx là bao nhiêu?" | gọi `read_crm`; tên, vùng, hạn mức khớp CRM |

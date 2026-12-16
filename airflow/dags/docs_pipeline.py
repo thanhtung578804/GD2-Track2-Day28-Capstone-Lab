@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 
 from airflow import DAG
+from airflow.models import DagRun
 from airflow.operators.python import PythonOperator, ShortCircuitOperator
 
 from _pipeline_client import call_pipeline_step
@@ -14,7 +15,11 @@ def _run_docs_bronze(**context) -> bool:
     dag_run = context.get("dag_run")
     conf = (dag_run.conf if dag_run and dag_run.conf else {})
     data = call_pipeline_step("docs_bronze", context["run_id"])
-    return bool(data.get("changed", False) or conf.get("force", False))
+    if data.get("changed", False) or conf.get("force", False):
+        return True
+    # Bronze can stay unchanged when a previous run wrote it but failed to publish the index.
+    previous = DagRun.get_previous_dagrun(dag_run) if dag_run else None
+    return previous is not None and previous.state == "failed"
 
 
 def _run_step(step: str, **context) -> dict:

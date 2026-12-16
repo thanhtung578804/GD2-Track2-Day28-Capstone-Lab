@@ -22,6 +22,9 @@ services:
       VIEWER_PASSWORD: ${VIEWER_PASSWORD:?chạy make init-env}
       LITELLM_URL: http://litellm:4000
       LITELLM_AGENT_KEY: sk-${LITELLM_AGENT_KEY:?chạy make init-env}
+      LANGFUSE_HOST: ${LANGFUSE_HOST-http://langfuse-web:3000}
+      LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-}
+      LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-}
       A2A_URL: http://research-agent:8000
       A2A_TOKEN: ${A2A_TOKEN:?chạy make init-env}
       SANDBOX_URL: http://sandbox-runner:8000
