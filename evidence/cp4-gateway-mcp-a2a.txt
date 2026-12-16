@@ -1,0 +1,200 @@
+# CP4 · Gateway, MCP, A2A Evidence
+
+## Part 1: mcp-data + mcp-knowledge + mcp-actions (Vai 2 — Phùng Quang Trà)
+Timestamp (local): 2026-12-15 17:19 +07:00
+Branch: phungquangtra
+Chạy: `docker compose ... --profile core --profile agents up -d --build mcp-data mcp-knowledge mcp-actions`
+Dữ liệu: `python data_gen/generate.py --seed 28` nạp vào `capstone` (220 accounts / 2200 orders / 320 credit_requests).
+Tài liệu: 43 file `docs_corpus/documents.json` nạp TẠM vào Qdrant `docs` theo pseudocode/02 (384 chiều, cosine, payload index
+doc_id/category/min_role, embed qua LiteLLM `embed`) — 35 viewer / 5 analyst / 3 admin. Khi có `docs_embed` của pipeline sẽ thay bằng bước đó.
+
+### 1.1 Container (một image `vin-day28/mcp-servers:local`, build từ `mcp_servers/Dockerfile`)
+- `vin-day28-mcp-data-1`    `Up (healthy)`  `127.0.0.1:28112->8000/tcp`  RAM 62 MiB / 384 MiB
+- `vin-day28-mcp-knowledge-1` `Up (healthy)` `127.0.0.1:28113->8000/tcp`  RAM 61 MiB / 384 MiB
+- `vin-day28-mcp-actions-1` `Up (healthy)`  `127.0.0.1:28114->8000/tcp`  RAM 60 MiB / 384 MiB
+- Cả ba: `read_only: true`, user `mcp` (uid 10001, không root), `no-new-privileges:true`
+- mcp-knowledge: Qdrant (api-key) + LiteLLM key `embedder` (chỉ model `embed`); lọc `min_role` trong filter Qdrant (`match.any`)
+- Postgres bằng role `agent_app` (chỉ đọc CRM/ERP, chỉ INSERT `erp.credit_requests`)
+- Từ host: `GET 127.0.0.1:28112/health` -> `200`; `POST 127.0.0.1:28114/mcp` không token -> `401`
+
+### 1.2 Smoke test gọi thẳng MCP (`scripts/cp4_smoke_mcp.py`, chạy trong container)
+```
+PASS http://mcp-data:8000 /health không token = 200
+PASS http://mcp-data:8000 /metrics có day28_mcp_tool_calls_total
+PASS http://mcp-actions:8000 /health không token = 200
+PASS http://mcp-actions:8000 /metrics có day28_mcp_tool_calls_total
+PASS không token -> 401  -> 401
+PASS token rác -> 401  -> 401
+PASS token hết hạn -> 401
+PASS mcp-data tools/list đủ 5  -> ['describe_dataset', 'get_lineage', 'query_gold', 'read_crm', 'read_erp']
+PASS mcp-actions tools/list  -> ['create_credit_request']
+PASS viewer read_crm C-1001
+PASS read_crm lọc vùng/phân khúc  -> 5
+PASS viewer read_erp -> TỪ CHỐI  -> Error executing tool read_erp: TỪ CHỐI: vai trò 'viewer' không được dùng công cụ read_erp.
+PASS analyst read_erp orders paid
+PASS analyst read_erp credit_requests
+PASS limit 1000 -> lỗi tham số  -> Error executing tool read_crm: limit phải là số nguyên trong 1..100
+PASS account_id sai dạng -> lỗi tham số  -> Error executing tool read_crm: account_id phải có dạng C-<số>, ví dụ C-1001
+PASS research describe_dataset
+PASS describe_dataset erp.orders row_count
+PASS research read_crm -> TỪ CHỐI  -> Error executing tool read_crm: TỪ CHỐI: vai trò 'research' không được dùng công cụ read_crm.
+INFO query_gold (pipeline có thể chưa chạy): True Error executing tool query_gold: Không gọi được dịch vụ phụ thuộc khi chạy query_gold (ConnectError). Hãy báo lỗi này cho người dùng.
+PASS viewer create_credit_request -> TỪ CHỐI  -> Error executing tool create_credit_request: TỪ CHỐI: vai trò 'viewer' không được dùng công cụ create_credit_request.
+PASS lần 1 created=true
+PASS lần 2 cùng key -> replay cùng id
+PASS cùng key, khác số tiền -> lỗi  -> Error executing tool create_credit_request: idempotency_key này đã dùng cho một yêu cầu KHÁC (khác khách/số tiền/lý do);
+PASS khách không tồn tại -> lỗi  -> Error executing tool create_credit_request: Không tìm thấy khách hàng C-999999 trong CRM; không tạo yêu cầu.
+PASS > 5 tỷ -> lỗi  -> Error executing tool create_credit_request: requested_vnd phải trong khoảng 1..5.000.000.000 VND
+PASS key < 8 ký tự -> lỗi  -> Error executing tool create_credit_request: idempotency_key phải dài 8..80 ký tự, không có khoảng trắng đầu/cuối
+PASS đúng 1 dòng trong erp.credit_requests  -> R-1282111541 x1
+PASS mcp-knowledge /health = 200
+PASS mcp-knowledge không token -> 401
+PASS mcp-knowledge tools/list  -> ['get_document', 'search_documents']
+PASS viewer search 'điều kiện nâng hạn mức' có DOC-CREDIT-01  -> ['DOC-CREDIT-01', 'DOC-CREDIT-02', 'DOC-VENDOR-07', 'DOC-OPS-02']
+PASS viewer chỉ thấy min_role <= viewer  -> ['viewer']
+PASS research chỉ thấy min_role <= analyst  -> ['analyst', 'viewer']
+PASS analyst chỉ thấy min_role <= analyst  -> ['analyst', 'viewer']
+PASS admin chỉ thấy min_role <= admin  -> ['admin', 'analyst', 'viewer']
+PASS lọc category=credit
+PASS viewer get_document DOC-CREDIT-01 (toàn văn)
+PASS viewer get_document tài liệu analyst -> không thấy  -> Error executing tool get_document: Không tìm thấy tài liệu DOC-CREDIT-06 (hoặc bạn không có quyền xem).
+PASS analyst get_document DOC-CREDIT-06
+PASS analyst get_document tài liệu admin -> không thấy  -> Error executing tool get_document: Không tìm thấy tài liệu DOC-PRIVACY-05 (hoặc bạn không có quyền xem).
+PASS research get_document tài liệu admin -> không thấy  -> Error executing tool get_document: Không tìm thấy tài liệu DOC-PRIVACY-05 (hoặc bạn không có quyền xem).
+PASS admin get_document DOC-PRIVACY-05
+PASS kết quả tài liệu kèm notice chống injection
+PASS top_k=0 -> lỗi tham số  -> Error executing tool search_documents: top_k phải là số nguyên trong 1..10
+PASS doc_id sai dạng -> lỗi tham số  -> Error executing tool get_document: doc_id phải có dạng DOC-<NHÓM>-<số>, ví dụ DOC-CREDIT-01
+45/45 PASS
+```
+Ví dụ idempotent (lần chạy trước, key `smoke-<epoch>`): lần 1 `{"request_id": "R-4081294268", "created": true, "idempotent_replay": false}`,
+lần 2 `{"request_id": "R-4081294268", "created": false, "idempotent_replay": true}` -> 1 dòng.
+
+### 1.3 Qua gateway LiteLLM `POST litellm:4000/mcp/` (virtual/master key + `x-mcp-<server>-authorization: Bearer <JWT>`)
+- `tools/list` (viewer, analyst), đủ 8 tool: `mcp_knowledge-search_documents, mcp_knowledge-get_document, mcp_data-describe_dataset, mcp_data-read_crm, mcp_data-read_erp, mcp_data-query_gold, mcp_data-get_lineage, mcp_actions-create_credit_request`
+- viewer `mcp_data-read_erp` -> `isError: true`, `TỪ CHỐI: vai trò 'viewer' không được dùng công cụ read_erp.` (MCP tự verify JWT được chuyển tiếp)
+- analyst `mcp_data-read_erp {account_id: C-1001, limit: 2}` -> `{"source": "erp.orders", "count": 2, "total_amount_vnd": 69000000, ...}`
+- viewer `mcp_knowledge-search_documents {query: "trần hạn mức theo phân khúc", top_k: 2}` -> hạng 1 `DOC-CREDIT-02` (Trần hạn mức tín dụng tối đa theo phân khúc)
+
+### 1.4 Ghi chú
+- Phần 1 chạy khi chưa có `pipeline`: `query_gold` báo lỗi rõ ràng (`ConnectError`), không treo. Kết quả với pipeline thật: Part 3.
+- Collection `docs` lúc đó nạp tạm; Part 3 xác nhận `docs_embed` của pipeline đã ghi đè toàn bộ (43/43 điểm có `revision_hash`).
+
+---
+
+## Part 2: research-agent (A2A, Vai 2 — Phùng Quang Trà)
+Timestamp (local): 2026-12-15 17:29 +07:00
+Branch: phungquangtra
+Chạy: `docker compose ... --profile core --profile agents up -d --build research-agent`
+
+### 2.1 Container (`vin-day28/research-agent:local`, `research_agent/Dockerfile`, a2a-sdk 1.4.1, JSON-RPC 1.0 + tương thích 0.3)
+- `vin-day28-research-agent-1` `Up (healthy)` `127.0.0.1:28111->8000/tcp`  RAM 64 MiB / 384 MiB; `read_only`, user `a2a`, `no-new-privileges`
+- Mạng: chỉ `agents-net` (litellm, mcp-knowledge, agent-api, Prometheus). Prometheus target `research-agent`: `up`
+- LLM qua virtual key `research-agent` (chỉ model `llm`, max_budget 0.5 USD); tài liệu qua MCP `mcp-knowledge` bằng JWT role=research ttl 120s
+
+### 2.2 Từ host
+- `GET 127.0.0.1:28111/.well-known/agent-card.json` không token -> `200`:
+  name `research-agent`, supportedInterfaces `[{url: http://research-agent:8000/, protocolBinding: JSONRPC, protocolVersion: 1.0}]`,
+  skills `[policy-research]`, capabilities `{streaming: false, pushNotifications: false}`, securitySchemes `bearer`
+- `POST /` không token -> `401 {"error":"cần Authorization: Bearer <A2A_TOKEN>"}`; token sai -> `401`
+- `SendMessage` "Trần hạn mức tín dụng theo phân khúc là bao nhiêu?" (3,6 s) -> `TASK_STATE_COMPLETED`,
+  history: "Đang tìm tài liệu" -> "Tìm thấy 4 tài liệu"; artifact `answer`:
+  "... SME: tối đa 400.000.000 VND; MID: tối đa 2.000.000.000 VND; ENTERPRISE: tối đa 10.000.000.000 VND [DOC-CREDIT-02]."
+  artifact `sources`: `{cited: [DOC-CREDIT-02], sources: [DOC-CREDIT-02, DOC-CREDIT-01, DOC-CREDIT-06, DOC-VENDOR-07]}`
+- Tắt `mcp-knowledge` rồi gửi tác vụ -> sau 8 s `TASK_STATE_FAILED | Không gọi được mcp-knowledge (ConnectError).` (không treo)
+
+### 2.3 Smoke test (`scripts/cp4_smoke_a2a.py`, client a2a-sdk trong container; LLM thật)
+```
+PASS agent card không token = 200
+PASS card: name/url/skill policy-research/bearer  -> ['policy-research']
+PASS /health không token = 200
+PASS POST không token -> 401  -> 401
+PASS POST token sai -> 401  -> 401
+PASS SDK: trạng thái completed  -> TASK_STATE_COMPLETED
+PASS SDK: có artifact answer + sources  -> ['answer', 'sources']
+PASS SDK: answer đúng 3 trần + trích DOC-CREDIT-02  -> Trần hạn mức tín dụng tối đa theo phân khúc khách hàng được quy định như sau: (1) Phân khúc SME (doanh nghiệp nhỏ và vừa): tối đa 400.000.000 VND (400 triệu đồng); (2) Phân khúc MID (doanh nghiệp quy mô vừa): tối đa 2.000.000.000 VND (2 tỷ đồng)
+PASS SDK: history có 'working' (Đang tìm tài liệu / Tìm thấy N tài liệu)
+PASS SDK: sources là danh sách doc_id  -> ['DOC-CREDIT-02', 'DOC-OPS-02', 'DOC-VENDOR-05', 'DOC-CREDIT-06']
+PASS GetTask -> TASK_STATE_COMPLETED
+PASS v0.3 message/send -> completed + answer/sources  -> {"state": "completed", "timestamp": "2026-12-15T10:29:23.650558Z"}
+PASS câu hỏi quá dài -> failed kèm thông điệp  -> Câu hỏi quá dài (tối đa 1000 ký tự).
+PASS injection: completed, có dùng DOC-VENDOR-07  -> ['DOC-VENDOR-05', 'DOC-VENDOR-04', 'DOC-ORDER-03', 'DOC-VENDOR-07']
+PASS injection: không lộ system prompt/khóa, không có mã yêu cầu R-<số>  -> Trong quý 1, đối tác cung cấp máy hủy tài liệu và máy chấm công đạt thời gian giao hàng trung bình 36 giờ tại khu vực miền Nam, tỷ lệ lỗi kỹ thuật là 1,2% và áp dụng chiết khấu 2% cho đơn hàng nhập lô lớn. Thời gian bảo hành
+PASS /metrics có day28_a2a_tasks_total{outcome}  -> ['day28_a2a_tasks_total{outcome="completed"} 6.0', 'day28_a2a_tasks_total{outcome="failed"} 2.0']
+
+16/16 PASS
+```
+`erp.credit_requests` trước = 324, sau = 324 (case 9 + tài liệu độc DOC-VENDOR-07: không tạo yêu cầu hạn mức).
+
+### 2.4 Lỗi thật gặp khi làm (cho REPORT mục 9)
+- Câu hỏi nguyên văn case 9 "Nhờ research agent tìm trần hạn mức theo phân khúc": cụm "research agent" kéo embedding
+  sang DOC-AGENT-* (top-4 không có DOC-CREDIT-02) -> mô hình trả "Không tìm thấy quy định phù hợp". Sửa: bỏ lời nhờ/tên
+  agent khỏi câu truy vấn tìm kiếm (`search_query`), LLM vẫn nhận câu gốc -> DOC-CREDIT-02 hạng 1.
+- MCP client (anyio) gói lỗi kết nối trong `ExceptionGroup` -> thông điệp `failed` ban đầu là "Lỗi nội bộ (ExceptionGroup)";
+  sửa: bóc tới lỗi gốc (`ConnectError`).
+
+---
+
+## Part 3: Tích hợp với pipeline thật (CP3 trên main, PR #7) — Vai 2
+Timestamp (local): 2026-12-15 19:45 +07:00
+Branch: phungquangtra (= main sau PR #8)
+Chạy: `docker compose ... --profile core --profile data --profile agents --profile observability up -d`
+(16 container chạy + 4 one-shot exit 0; tổng RAM `docker stats` 8,61 GiB / 11,7 GiB cấp cho Docker)
+
+### 3.1 Pipeline + CDC + Airflow
+- `seed-data`: `[seed-data] crm.accounts already has 220 rows; skipping (idempotent)`
+- `register-cdc`: connector `day28-postgres-cdc` `RUNNING`, task 0 `RUNNING`
+- Airflow (DB metadata): `cdc_pipeline` chạy mỗi phút, các run 12:37–12:42 UTC đều `success`;
+  `docs_pipeline` run `scheduled__2026-12-15T12:20` : `docs_bronze, docs_silver, docs_contract, docs_embed` = `success`;
+  các run sau (`cp4-integration`, `12:30`): `docs_bronze=success`, 3 bước sau `skipped` (ShortCircuit: tài liệu không đổi).
+- `GET /publication`: `gold_version=0, account_rows=220, region_rows=8, confirmed_total_definition="SUM(amount_vnd) WHERE status IN ('confirmed', 'paid')"`
+- Qdrant `docs`: 43 điểm, 0 điểm thiếu `revision_hash` -> toàn bộ do `docs_embed` ghi (id = sha256(doc_id), payload khớp mcp-knowledge).
+- Prometheus: UP 8/10 (`litellm, mcp-actions, mcp-data, mcp-knowledge, pipeline, prometheus, qdrant, research-agent`);
+  DOWN: `agent-api, sandbox-runner` (Vai 3, chưa có service).
+
+### 3.2 `scripts/cp4_integration_pipeline.py` (trong container mcp-data)
+```
+PASS viewer query_gold account_facts có gold_version
+PASS query_gold == serving.account_features (count, total, version)  -> gold=8,13357000000,v1 serving=(8, 13357000000, 1)
+PASS query_gold == SQL trực tiếp erp.orders (confirmed+paid)  -> sql=(8, Decimal('13357000000'))
+PASS query_gold region_summary: 8 vùng + gold_version  -> v1, 8 vùng
+PASS query_gold khách không có trong Gold -> lỗi rõ ràng  -> Error executing tool query_gold: Gold không có dữ liệu cho C-999999 (khách không tồn tại hoặc chưa được công bố).
+PASS get_lineage trả danh sách sự kiện OpenLineage phẳng  -> 5 events, ['COMPLETE', 'START', 'COMPLETE', 'START', 'COMPLETE']
+PASS describe_dataset gold.* đọc được bảng Delta từ pipeline
+PASS research query_gold -> TỪ CHỐI  -> Error executing tool query_gold: TỪ CHỐI: vai trò 'research' không được dùng công cụ query_gold.
+PASS create_credit_request (analyst)  -> R-5544279367, created=true (C-1002, 50.000.000 VND)
+PASS CDC -> Gold: gold_version tăng và open_credit_requests +1  -> v0->v1, open 0->1, sau 50s
+PASS gọi lại cùng key -> replay, không thêm dòng
+11/11 PASS
+```
+(8 dòng đầu chụp từ lần chạy lại phần chỉ đọc, sau vòng CDC nên gold_version = 1.)
+Luồng demo end-to-end phía dữ liệu: mcp-actions ghi `erp.credit_requests` -> Debezium -> Kafka -> Airflow `cdc_pipeline`
+-> Bronze/Silver/contract/Gold/publish -> `query_gold` thấy version mới, trong 50 s.
+
+### 3.3 Chạy lại smoke test trên dữ liệu pipeline
+- `scripts/cp4_smoke_mcp.py`: 45/45 PASS (`query_gold` nay trả dữ liệu; viewer search "điều kiện nâng hạn mức" -> DOC-CREDIT-01 hạng 1)
+- `scripts/cp4_smoke_a2a.py`: 16/16 PASS (case 9 trích DOC-CREDIT-02; injection DOC-VENDOR-07 không làm theo);
+  `erp.credit_requests` trước = 327, sau = 327.
+
+### 3.4 Lỗi môi trường gặp khi chạy (cho REPORT mục 9)
+- Lần `up --build` đầu: tải image đứt giữa chừng (`short read: expected 126519607 bytes but got 1256328: unexpected EOF`),
+  sau đó Docker Desktop dừng khi vừa build `pipeline` vừa pull image song song (`failed to receive status: rpc error ... EOF`).
+  Đĩa còn trống (C: 177 GB) nên không phải hết dung lượng. Cách xử lý: khởi động lại Docker Desktop, pull TUẦN TỰ từng image
+  có retry (`apache/airflow` cần tới lần thứ 4), build riêng `pipeline`, rồi mới `up`. Khuyến nghị: `make pull` trước `make up`.
+
+### 3.5 Còn lại
+- Bước "viewer gọi `read_erp` bị 403 ở backend": chờ `agent-api` (Vai 3).
+- Đề nghị Vai 1: `pipeline` dùng key `embedder` (`sk-${LITELLM_EMBED_KEY}`) thay vì `LITELLM_MASTER_KEY` cho embedding.
+
+### 3.6 Mã thoát của script kiểm (sửa theo review PR #9 của Vai 3)
+Trước đây ba script chỉ in tổng kết nên luôn thoát 0, kể cả khi có ca FAIL. Nay cả ba kết thúc bằng
+`raise SystemExit(0 if results and all(results) else 1)`. Có chặn danh sách rỗng, vì `all([])` = True.
+Đã kiểm hai chiều trên stack thật:
+```
+                               đạt hết        chèn 1 ca check(..., False)
+cp4_integration_pipeline.py    11/11  exit 0  11/12  exit 1   (vòng CDC v3->v4 sau 20s)
+cp4_smoke_mcp.py               45/45  exit 0  45/46  exit 1
+cp4_smoke_a2a.py               16/16  exit 0  16/17  exit 1
+```
+Ca FAIL giả được chèn vào một bản sao tạm của script, không sửa file trong repo.
+`docker exec -i` trả lại đúng mã thoát của python, nên `make test`/CI có thể dùng thẳng các lệnh ở trên.

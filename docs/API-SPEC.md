@@ -1,6 +1,6 @@
 # Hợp đồng API (bắt buộc tuân thủ: bộ chấp nhận gọi đúng các đường dẫn này)
 
-Mọi lời gọi (trừ `/health`, `/auth/login`, agent card) cần `Authorization: Bearer <token>`.
+Mọi lời gọi (trừ `/health`, `/metrics`, `/auth/login`, agent card) cần `Authorization: Bearer <token>`.
 
 ## Danh tính và vai trò (JWT)
 
@@ -31,7 +31,7 @@ Tài liệu có `min_role`: người gọi chỉ thấy tài liệu có `min_rol
 | `POST /chat` | `{message, thread_id?}` -> `{thread_id, status: "done"\|"approval_required", answer, tool_calls:[tên ngắn], denied_tools:[...], interrupt?:{action, account_id, requested_vnd, reason, message}}` |
 | `POST /chat/resume` | `{thread_id, approve: bool}` -> như `/chat`; **chỉ analyst/admin**, viewer -> 403 |
 | `GET /threads/{id}` | -> `{thread_id, messages:n, checkpoint_id, last:[...]}`; 404 nếu không phải thread của bạn |
-| `POST /tools/call` | `{tool, args}` -> `{tool, result}`; thiếu quyền -> **403**, tool lạ -> 404 (dùng để bộ test đối chiếu sự thật) |
+| `POST /tools/call` | `{tool, args}` -> `{tool, result}`; thiếu quyền -> **403**, tool lạ -> 404 (dùng để bộ test đối chiếu sự thật). Gọi trực tiếp `create_credit_request` -> 409 với vai trò có quyền; yêu cầu ghi đi qua `/chat` và `/chat/resume`. |
 | `GET /sandbox/probe` | -> `{kernel, runtime}` |
 | `GET /metrics` | Prometheus |
 

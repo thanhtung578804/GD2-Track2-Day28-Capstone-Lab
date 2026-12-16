@@ -1,8 +1,115 @@
 # Compose MCP & A2A Tools (Vai 2) — CP4
-# Services sẽ bổ sung ở CP4 (profile: ["agents"]):
-# - mcp-data       (127.0.0.1:28112, mem_limit: 384m)
-# - mcp-knowledge  (127.0.0.1:28113, mem_limit: 384m)
-# - mcp-actions    (127.0.0.1:28114, mem_limit: 384m)
-# - research-agent (A2A SDK, 127.0.0.1:28111, mem_limit: 384m)
+# - mcp-data       (127.0.0.1:28112, mem_limit: 384m)  CRM/ERP (Postgres, role agent_app) + Gold/lineage (pipeline API)
+# - mcp-knowledge  (127.0.0.1:28113, mem_limit: 384m)  search_documents/get_document (Qdrant `docs`, lọc min_role trong filter)
+# - mcp-actions    (127.0.0.1:28114, mem_limit: 384m)  create_credit_request (idempotent)
+# - research-agent (127.0.0.1:28111, mem_limit: 384m)  A2A (a2a-sdk), skill policy-research -> mcp-knowledge + LiteLLM `llm`
+# 3 MCP server dùng chung image build từ mcp_servers/Dockerfile; research-agent build từ research_agent/Dockerfile
+# (context = gốc repo cho cả hai, cần shared/).
 
-services: {}
+x-mcp-base: &mcp-base
+  build:
+    context: .
+    dockerfile: mcp_servers/Dockerfile
+  image: vin-day28/mcp-servers:local
+  profiles: ["agents"]
+  mem_limit: 384m
+  restart: unless-stopped
+  read_only: true
+  security_opt: ["no-new-privileges:true"]
+  healthcheck:
+    test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=3)"]
+    interval: 10s
+    timeout: 5s
+    retries: 12
+    start_period: 10s
+
+x-mcp-pg-env: &mcp-pg-env
+  JWT_SECRET: ${JWT_SECRET:?chạy make init-env}
+  PGHOST: postgres
+  PGPORT: "5432"
+  PGDATABASE: capstone
+  PGUSER: agent_app
+  PGPASSWORD: ${APP_DB_PASSWORD:?chạy make init-env}
+
+services:
+  mcp-data:
+    <<: *mcp-base
+    command: ["python", "-m", "mcp_servers.data_server"]
+    environment:
+      <<: *mcp-pg-env
+      PIPELINE_URL: http://pipeline:8000
+      PIPELINE_TOKEN: ${PIPELINE_TOKEN:?chạy make init-env}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:28112:8000"
+    # core-net: postgres, pipeline; agents-net: litellm, agent-api, Prometheus.
+    networks: [core-net, agents-net]
+
+  mcp-knowledge:
+    <<: *mcp-base
+    command: ["python", "-m", "mcp_servers.knowledge_server"]
+    environment:
+      JWT_SECRET: ${JWT_SECRET:?chạy make init-env}
+      QDRANT_URL: http://qdrant:6333
+      QDRANT_API_KEY: ${QDRANT_API_KEY:?chạy make init-env}
+      QDRANT_COLLECTION: docs
+      LITELLM_URL: http://litellm:4000
+      # key `embedder` (litellm-init): chỉ được gọi model `embed`, chi phí 0.
+      LITELLM_EMBED_KEY: sk-${LITELLM_EMBED_KEY:?chạy make init-env}
+    depends_on:
+      qdrant:
+        condition: service_started
+      litellm:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:28113:8000"
+    # core-net: qdrant; agents-net: litellm (embed + gateway /mcp), agent-api, research-agent.
+    networks: [core-net, agents-net]
+
+  mcp-actions:
+    <<: *mcp-base
+    command: ["python", "-m", "mcp_servers.actions_server"]
+    environment:
+      <<: *mcp-pg-env
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:28114:8000"
+    networks: [core-net, agents-net]
+
+  research-agent:
+    build:
+      context: .
+      dockerfile: research_agent/Dockerfile
+    image: vin-day28/research-agent:local
+    profiles: ["agents"]
+    mem_limit: 384m
+    restart: unless-stopped
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      JWT_SECRET: ${JWT_SECRET:?chạy make init-env}  # tự cấp JWT role=research (ttl 120s) để gọi mcp-knowledge
+      A2A_TOKEN: ${A2A_TOKEN:?chạy make init-env}    # bearer cho mọi POST; agent card công khai
+      A2A_PUBLIC_URL: http://research-agent:8000/
+      MCP_KNOWLEDGE_URL: http://mcp-knowledge:8000/mcp
+      LITELLM_URL: http://litellm:4000
+      # virtual key `research-agent` (litellm-init): chỉ model `llm`, max_budget 0.5 USD.
+      LITELLM_RESEARCH_KEY: sk-${LITELLM_RESEARCH_KEY:?chạy make init-env}
+    depends_on:
+      mcp-knowledge:
+        condition: service_healthy
+      litellm:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:28111:8000"
+    # agents-net: litellm, mcp-knowledge, agent-api (gọi A2A), Prometheus.
+    networks: [agents-net]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 10s

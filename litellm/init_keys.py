@@ -67,15 +67,17 @@ def main() -> int:
             return 1
         spec = {"key": key, "key_alias": alias, "models": models, "max_budget": budget,
                 "metadata": {"service": alias, "managed_by": "litellm-init"}}
+        if alias == "agent-api":
+            spec["object_permission"] = {"mcp_servers": ["mcp_data", "mcp_knowledge", "mcp_actions"]}
         status, _ = call("GET", "/key/info?" + urllib.parse.urlencode({"key": key}))
         if status == 200:
-            status, body = call("POST", "/key/update", spec)
+            status, _ = call("POST", "/key/update", spec)
             action = "updated"
         else:
-            status, body = call("POST", "/key/generate", spec)
+            status, _ = call("POST", "/key/generate", spec)
             action = "created"
         if status != 200:
-            print(f"[litellm-init] {alias}: lỗi HTTP {status}: {str(body)[:200]}", file=sys.stderr)
+            print(f"[litellm-init] {alias}: lỗi HTTP {status}", file=sys.stderr)
             return 1
         print(f"[litellm-init] {alias}: {action} (models={models}, max_budget={budget} USD)")
     return 0

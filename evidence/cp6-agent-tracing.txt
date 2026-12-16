@@ -1,0 +1,36 @@
+CP6 · Langfuse và Prometheus phần Vai 3
+Ghi nhận 2026-12-15 23:47:04 +07:00 (Docker Desktop trên Windows/WSL2)
+Nhánh codex/cp6-langfuse dựa trên CP5 của PR #10.
+
+make up
+[up] Ready: 26 Compose services.
+
+python -X utf8 -B scripts/cp6_smoke.py
+PASS Langfuse web health OK, version 3.227.1
+PASS Langfuse agent-chat with session=viewer:cp6-7e61c25d2b15, CHAT and TOOL run_python, TOOL read_crm
+TRACE_URL=http://127.0.0.1:28109/project/vin-day28-agent/traces/31573b0ba5a6df5f358e0c1223421eaf
+PASS Langfuse agent-chat with session=viewer:cp6-7e61c25d2b15, CHAT and TOOL run_python
+TRACE_URL=http://127.0.0.1:28109/project/vin-day28-agent/traces/1e5ac294cbd53cbc165ecb7fbbddaea0
+PASS one trace per turn, tool parentage and no prompt, payload or credentials in traces
+PASS Prometheus 10/10 targets up and 9/9 SLO rules healthy
+PASS Grafana panel queries: 18/19 with data, all 3 agent panels populated
+Grafana panels without a sample now: Alert đang bắn
+
+Ảnh giao diện tại evidence/cp6-langfuse.png hiển thị trace đầu cùng session, CHAT và hai span công cụ.
+Redis trả NOAUTH khi ping thiếu mật khẩu.
+promtool check rules /etc/prometheus/slo.yaml trả SUCCESS với 9 rule.
+
+Hồi quy CP5 sau khi bật tracing
+python -X utf8 -B scripts/cp5_smoke.py credit_request_idempotent memory_after_restart
+PASS credit_request_idempotent
+PASS memory_after_restart
+2/2 CP5 cases passed; agent log secret scan passed
+
+Ảnh chụp bộ nhớ bằng docker stats --no-stream
+vin-day28-langfuse-worker-1 338.6MiB / 1GiB
+vin-day28-langfuse-web-1 1008MiB / 1.5GiB
+vin-day28-redis-1 11.17MiB / 256MiB
+vin-day28-clickhouse-1 741.4MiB / 2GiB
+Total memory for 22 running services: 11.27 GiB
+
+Phần callback trace ở LiteLLM được bàn giao cho Vai 2. Agent-api gửi traceparent của span đang chạy.

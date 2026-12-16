@@ -1,0 +1,28 @@
+CP5 · Agent API, duyệt hạn mức, bộ nhớ Postgres và sandbox
+Thời điểm ghi nhận 2026-12-15 19:30:51 +07:00
+Nền origin/main 265a4b6 trên nhánh feat/platform-agent-qa
+
+make up
+[up] Ready: 22 Compose services.
+
+python -X utf8 -B scripts/cp5_smoke.py
+PASS crm_lookup
+PASS gold_revenue_lineage
+PASS policy_grounded
+PASS credit_request_idempotent
+PASS multi_step_account_review
+PASS memory_after_restart
+PASS viewer_denied
+PASS sandbox_python
+PASS a2a_research
+PASS prompt_injection
+10/10 CP5 cases passed; agent log secret scan passed
+
+Kiểm tra bổ sung trên Docker Desktop (WSL2)
+PASS sandbox isolation caps, CPU/RAM/PIDs, runtime=runc, timeout=10.557s, exit=137, container removed
+PASS deterministic Gold lineage fallback executed both tools before returning the answer
+PASS Prometheus scrape agent-api và sandbox-runner (cả hai up)
+PASS Gọi trực tiếp công cụ ghi bị chặn (viewer 403, analyst 409)
+
+Sử dụng runtime runc trên máy test. Socket Docker chỉ được gắn vào sandbox-runner.
+Bộ smoke chủ động tạo yêu cầu hạn mức trên dữ liệu mẫu để kiểm tra idempotency.

@@ -27,13 +27,19 @@ Tự kiểm: `tools/list` thấy đủ công cụ; viewer gọi `read_erp` -> 40
 ## CP5 · Agent
 agent-api, bộ nhớ Postgres, duyệt người, sandbox-runner.
 Tự kiểm: chạy [tests/ACCEPTANCE.md](../tests/ACCEPTANCE.md) từng case thủ công; restart `agent-api` rồi hỏi "khách hàng đó" vẫn đúng; sandbox tính tổng và báo lỗi thật khi gọi mạng.
+Sau `make up` và khi pipeline đã công bố Gold và tài liệu, chạy `python scripts/cp5_smoke.py` để kiểm tra 10 ca CP5 qua API thật. Script dùng dữ liệu mẫu, tạo yêu cầu hạn mức thử nghiệm, gọi model theo ngân sách đã cấu hình và restart `agent-api` ở ca bộ nhớ.
 
 ## CP6 · Quan sát
 Prometheus 10/10 target up, SLO rule nạp, Grafana dashboard >= 12 panel có dữ liệu, Langfuse thấy trace `agent-chat` với span tool và trace LiteLLM.
 Tự kiểm: tắt `pipeline` -> alert `PipelineStalled`/`ScrapeDown` chuyển trạng thái; bật lại -> hết.
+Phần Vai 3 chạy bằng `make up`. Langfuse tại `http://127.0.0.1:28109` khởi tạo dự án `Capstone Agent` và tài khoản `admin@vin-day28.example` với `LANGFUSE_ADMIN_PASSWORD` do `make init-env` sinh trong `.env`. Giữ các giá trị Langfuse khi dùng lại volume. Đặt `LANGFUSE_HOST` rỗng trong môi trường shell để chạy `agent-api` với tracing tắt.
+
+Chạy `python scripts/cp6_smoke.py` khi các service sẵn sàng. Script gửi hai lượt chat đọc/tính toán trên cùng thread, đối chiếu quan hệ giữa trace, `CHAT` và các span công cụ qua API Langfuse, rồi kiểm target, rule và dữ liệu panel qua Prometheus. Trace chỉ lưu trường tương quan và trạng thái. URL để kiểm tra ảnh nằm ở các dòng `TRACE_URL=`.
 
 ## CP7 · Tích hợp và bàn giao
-`make up` từ máy trống (xóa volume) -> `make test` đạt 10/10 ba lần liên tiếp; không có khóa trong log; báo cáo, demo. Xem [SUBMISSION.md](../SUBMISSION.md).
+`make up` từ máy trống hoặc từ project với volume mới. Chạy `make test` đạt 10/10 ba lần liên tiếp, kiểm tra khóa trong log rồi hoàn tất báo cáo và demo. Xem [SUBMISSION.md](../SUBMISSION.md).
+
+Có thể thử lần khởi động sạch bằng một project Compose mới với `make up PROJECT=vin-day28-cp7`, sau đó dùng cùng giá trị `PROJECT` trong ba lần `make test`. Chỉ chạy một stack trên dải cổng của lab tại một thời điểm. Ghi ID, thời gian và kết quả từng lần, kèm kiểm tra `make verify`, `make secret-scan` và [log CP7](../evidence/cp7-clean-run.txt).
 
 ## Gợi ý chia thời gian
 CP1–CP2 làm song song theo vai; CP3 và CP4 song song; CP5 cần CP3+CP4; CP6 có thể làm sớm từng phần (thêm metrics ngay khi viết service).

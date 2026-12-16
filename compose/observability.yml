@@ -1,9 +1,25 @@
 # Compose Observability (Vai 2 & Vai 3) — CP6
-# Vai 3 bổ sung (profile: ["observability"]):
-# - clickhouse      (clickhouse/clickhouse-server:25.8.33.6-alpine, mem_limit: 3g)
-# - redis           (redis:7.2.11-alpine có mật khẩu, mem_limit: 256m)
-# - langfuse-web    (langfuse/langfuse:3.227.1, 127.0.0.1:28109, mem_limit: 3g)
-# - langfuse-worker (langfuse/langfuse-worker:3.227.1, mem_limit: 1500m)
+x-langfuse-env: &langfuse-env
+  NEXTAUTH_URL: http://127.0.0.1:28109
+  DATABASE_URL: postgresql://langfuse:${LANGFUSE_DB_PASSWORD:?chạy make init-env}@postgres:5432/langfuse
+  SALT: ${LANGFUSE_SALT:?chạy make init-env}
+  ENCRYPTION_KEY: ${LANGFUSE_ENCRYPTION_KEY:?chạy make init-env}
+  TELEMETRY_ENABLED: "false"
+  CLICKHOUSE_MIGRATION_URL: clickhouse://clickhouse:9000
+  CLICKHOUSE_URL: http://clickhouse:8123
+  CLICKHOUSE_USER: langfuse
+  CLICKHOUSE_PASSWORD: ${LANGFUSE_CLICKHOUSE_PASSWORD:?chạy make init-env}
+  CLICKHOUSE_CLUSTER_ENABLED: "false"
+  REDIS_HOST: redis
+  REDIS_PORT: "6379"
+  REDIS_AUTH: ${LANGFUSE_REDIS_PASSWORD:?chạy make init-env}
+  LANGFUSE_S3_EVENT_UPLOAD_BUCKET: langfuse
+  LANGFUSE_S3_EVENT_UPLOAD_PREFIX: events/
+  LANGFUSE_S3_EVENT_UPLOAD_REGION: us-east-1
+  LANGFUSE_S3_EVENT_UPLOAD_ENDPOINT: http://minio:9000
+  LANGFUSE_S3_EVENT_UPLOAD_FORCE_PATH_STYLE: "true"
+  LANGFUSE_S3_EVENT_UPLOAD_ACCESS_KEY_ID: minioadmin
+  LANGFUSE_S3_EVENT_UPLOAD_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD:?chạy make init-env}
 
 services:
   # ---------------------------------------------------------------- Vai 2
@@ -64,6 +80,101 @@ services:
       timeout: 5s
       retries: 12
 
+  # ---------------------------------------------------------------- Vai 3
+  clickhouse:
+    image: clickhouse/clickhouse-server:25.8.33.6-alpine
+    profiles: ["observability"]
+    environment:
+      CLICKHOUSE_DB: default
+      CLICKHOUSE_USER: langfuse
+      CLICKHOUSE_PASSWORD: ${LANGFUSE_CLICKHOUSE_PASSWORD:?chạy make init-env}
+    volumes:
+      - langfuse-clickhouse:/var/lib/clickhouse
+    networks: [obs-net]
+    mem_limit: 2g
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "clickhouse-client --user \"$$CLICKHOUSE_USER\" --password \"$$CLICKHOUSE_PASSWORD\" --query 'SELECT 1' >/dev/null"]
+      interval: 5s
+      timeout: 5s
+      retries: 18
+      start_period: 10s
+
+  redis:
+    image: redis:7.2.11-alpine
+    profiles: ["observability"]
+    environment:
+      REDIS_AUTH: ${LANGFUSE_REDIS_PASSWORD:?chạy make init-env}
+    command: ["sh", "-ec", "exec redis-server --requirepass \"$$REDIS_AUTH\" --appendonly yes --maxmemory 192mb --maxmemory-policy noeviction"]
+    volumes:
+      - langfuse-redis:/data
+    networks: [obs-net]
+    mem_limit: 256m
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$REDIS_AUTH\" redis-cli ping | grep -qx PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  langfuse-web:
+    image: langfuse/langfuse:3.227.1
+    profiles: ["observability"]
+    environment:
+      <<: *langfuse-env
+      HOSTNAME: 0.0.0.0
+      NODE_OPTIONS: --max-old-space-size=1536
+      NEXTAUTH_SECRET: ${LANGFUSE_NEXTAUTH_SECRET:?chạy make init-env}
+      AUTH_DISABLE_SIGNUP: "true"
+      LANGFUSE_INIT_ORG_ID: vin-day28
+      LANGFUSE_INIT_ORG_NAME: VIN Day 28
+      LANGFUSE_INIT_PROJECT_ID: vin-day28-agent
+      LANGFUSE_INIT_PROJECT_NAME: Capstone Agent
+      LANGFUSE_INIT_PROJECT_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:?chạy make init-env}
+      LANGFUSE_INIT_PROJECT_SECRET_KEY: ${LANGFUSE_SECRET_KEY:?chạy make init-env}
+      LANGFUSE_INIT_USER_EMAIL: admin@vin-day28.example
+      LANGFUSE_INIT_USER_NAME: Capstone Admin
+      LANGFUSE_INIT_USER_PASSWORD: ${LANGFUSE_ADMIN_PASSWORD:?chạy make init-env}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
+      clickhouse:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:28109:3000"
+    networks: [core-net, obs-net]
+    mem_limit: 2560m
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/public/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 5s
+      timeout: 5s
+      retries: 36
+      start_period: 30s
+
+  langfuse-worker:
+    image: langfuse/langfuse-worker:3.227.1
+    profiles: ["observability"]
+    environment: *langfuse-env
+    depends_on:
+      langfuse-web:
+        condition: service_healthy
+    networks: [core-net, obs-net]
+    mem_limit: 1024m
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://' + require('node:os').hostname() + ':3030/api/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 5s
+      timeout: 5s
+      retries: 18
+      start_period: 15s
+
 volumes:
   prometheus-data:
   grafana-data:
+  langfuse-clickhouse:
+  langfuse-redis:
