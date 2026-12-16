@@ -157,6 +157,17 @@ services:
       DATABASE_URL: postgresql://litellm:${LITELLM_DB_PASSWORD:?chạy make init-env}@postgres:5432/litellm
       STORE_MODEL_IN_DB: "False"
       LITELLM_TELEMETRY: "False"
+      # Trace gateway -> Langfuse (callback langfuse_otel). OTel V2 nhận header traceparent của agent-api nên
+      # span LiteLLM nằm dưới span CHAT trong trace agent-chat. no_content: không ghi prompt/response lên span.
+      # parentbased_always_off: chỉ ghi request có traceparent (từ agent-api); bỏ trace gốc của job nền
+      # (ghi spend vào Postgres mỗi phút), embedding của pipeline, research-agent -> Langfuse không bị ngập.
+      LITELLM_OTEL_V2: "true"
+      OTEL_TRACES_SAMPLER: parentbased_always_off
+      OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT: no_content
+      OTEL_SERVICE_NAME: litellm
+      LANGFUSE_HOST: http://langfuse-web:3000
+      LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:?chạy make init-env}
+      LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:?chạy make init-env}
     volumes:
       - ./litellm/config.yaml:/app/config.yaml:ro
     ports:
