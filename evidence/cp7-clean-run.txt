@@ -1,24 +1,25 @@
 CP7 · Tích hợp end-to-end
-Ghi bằng chứng lúc 2026-12-16T00:22:30+07:00
-Nhánh feat/cp7-integration gồm phần CP6 từ PR #11.
+Ghi bằng chứng lúc 2026-12-16T21:03:04+07:00
+Chạy lại trên code nộp: nhánh phungquangtra tại commit f42b1dd = main e38d50b (sau PR #13) + các commit Vai 2:
+callback Langfuse của LiteLLM, research-agent chuyển tiếp traceparent, bucket histogram chat, healthcheck Qdrant.
+Lần chạy trước (vin-day28-cp7-02, commit 4347351) được tóm tắt ở cuối file.
+
+Máy chạy
+Docker Desktop 29.1.3 / Compose v2.40.3-desktop.1 trên Windows 11 x86-64 (WSL2 kernel 6.6.87.2), 16 CPU, 11.68 GiB RAM cho Docker. Sandbox chạy runc.
 
 Khởi động sạch
-Project vin-day28-cp7-02 được kiểm tra có 0 container và 0 volume trước khi chạy.
-Dùng image Docker và cache model đã tải. Dữ liệu Postgres, Kafka, MinIO, Qdrant, Redis, ClickHouse, Grafana và Prometheus đều sử dụng volume mới.
-make up PROJECT=vin-day28-cp7-02
+Project phát triển vin-day28 được dừng trước bằng make stop (giữ volume).
+Project vin-day28-cp7-03 được kiểm tra có 0 container, 0 volume và 0 network trước khi chạy.
+Dùng image Docker và cache model đã tải. Dữ liệu Postgres, Kafka, MinIO, Qdrant, Redis, ClickHouse, Grafana và Prometheus đều dùng volume mới.
+make up PROJECT=vin-day28-cp7-03 (20:53:00 -> 20:55:56)
+[init-env] .env ready (generated: 0, preserved: 29).
 [up] Ready: 26 Compose services.
-Lần khởi động trước đó gặp CP1252 khi in tiếng Việt và docs_embed hết ba lượt thử trước khi LiteLLM sẵn sàng.
-Bản chạy sạch dùng UTF-8, scheduler đợi register-cdc và litellm-init, và DAG tài liệu thử lại sau lần publish lỗi.
-PASS unchanged docs retry after failed index run and skip after a successful run
+22 dịch vụ healthy, kể cả qdrant nhờ healthcheck /readyz mới; 4 job kết thúc mã 0.
+Collection Qdrant docs có 43 điểm (status green) trước lần test đầu.
 
-Lần kiểm tra thứ ba trước khi sửa bị lỗi xác minh trace khi V8 hết heap và Langfuse Web tự khởi động lại.
-Langfuse Web dùng giới hạn container 2560 MiB và NODE_OPTIONS=--max-old-space-size=1536.
-1728 MiB V8 heap limit
-Langfuse web restarts during successful series: 0
-
-Ba lần make test PROJECT=vin-day28-cp7-02
+Ba lần make test PROJECT=vin-day28-cp7-03
 Lần 1
-[acceptance] run=8ae90959 project=vin-day28-cp7-02 start=2026-12-16T00:15:23+07:00
+[acceptance] run=f1adf735 project=vin-day28-cp7-03 start=2026-12-16T20:56:10+07:00
 PASS test_crm_lookup
 PASS test_gold_revenue_lineage
 PASS test_policy_grounded
@@ -29,10 +30,10 @@ PASS test_viewer_denied
 PASS test_sandbox_python
 PASS test_a2a_research
 PASS test_prompt_injection
-[acceptance] run=8ae90959 elapsed=117.9s exit=0
+[acceptance] run=f1adf735 elapsed=105.2s exit=0
 
 Lần 2
-[acceptance] run=bc685b6e project=vin-day28-cp7-02 start=2026-12-16T00:17:22+07:00
+[acceptance] run=8f96e22a project=vin-day28-cp7-03 start=2026-12-16T20:57:56+07:00
 PASS test_crm_lookup
 PASS test_gold_revenue_lineage
 PASS test_policy_grounded
@@ -43,10 +44,10 @@ PASS test_viewer_denied
 PASS test_sandbox_python
 PASS test_a2a_research
 PASS test_prompt_injection
-[acceptance] run=bc685b6e elapsed=118.4s exit=0
+[acceptance] run=8f96e22a elapsed=111.4s exit=0
 
 Lần 3
-[acceptance] run=5c7bfe55 project=vin-day28-cp7-02 start=2026-12-16T00:19:21+07:00
+[acceptance] run=6e3d8879 project=vin-day28-cp7-03 start=2026-12-16T20:59:48+07:00
 PASS test_crm_lookup
 PASS test_gold_revenue_lineage
 PASS test_policy_grounded
@@ -57,79 +58,110 @@ PASS test_viewer_denied
 PASS test_sandbox_python
 PASS test_a2a_research
 PASS test_prompt_injection
-[acceptance] run=5c7bfe55 elapsed=122.0s exit=0
+[acceptance] run=6e3d8879 elapsed=102.5s exit=0
 
 Mỗi ca đối chiếu tool_calls, kết quả từ dữ liệu độc lập, bản ghi Postgres và trace Langfuse. Log agent-api qua kiểm tra secret.
+Callback langfuse_otel của LiteLLM bật trong cả ba lần (span gateway gửi thêm vào Langfuse).
+Container restarts trong cả loạt (docker inspect RestartCount): 0, gồm langfuse-web, litellm và agent-api.
+Langfuse Web sau ba lần: 944.5 MiB / 2.5 GiB.
 
-make verify PROJECT=vin-day28-cp7-02
-Summary: failures=0, warnings=0
+Kiểm tra khóa trong log container
+Quét docker logs của cả 26 container; so với mọi giá trị trong .env và .llm.env dài từ 16 ký tự, thêm mẫu JWT và token nhà cung cấp. Chỉ đếm, không in giá trị.
+containers=26 log_lines=10132 secret_values_checked=29 (gồm LLM_API_KEY: True) patterns=['jwt', 'provider-token']
+PASS không có giá trị bí mật, JWT hay token nhà cung cấp trong log container
+
+make verify PROJECT=vin-day28-cp7-03
+[WARN] Docker RAM=11.68 GiB (< 12 GiB recommended)
+Summary: failures=0, warnings=1
 PASS CP1 LiteLLM embed produced 384 dimensions and Qdrant accepted the API key
 PASS CP2 Debezium connector and tasks are running
-PASS CP3 Gold version 1 published and 43 documents indexed
+PASS CP3 Gold version 4 published and 43 documents indexed
 PASS CP4 MCP CRM, ERP authorization and public A2A card
 PASS CP5 JWT login and sandbox on runc
 PASS CP6 Langfuse API and all 10 Prometheus targets
 
 make secret-scan
-PASS scanned 112 text files, no provider tokens, configured secrets or tracked private env files
+PASS scanned 114 text files, no provider tokens, configured secrets or tracked private env files
 
-Quan sát trên project CP7
+Quan sát trên project CP7 (python scripts/cp6_smoke.py, 21:02:29)
+PASS Langfuse web health OK, version 3.227.1
+PASS Langfuse agent-chat with session=viewer:cp6-041cb3836a39, CHAT and TOOL run_python, TOOL read_crm
+TRACE_URL=http://127.0.0.1:28109/project/vin-day28-agent/traces/0c75f4ba2380166f876c223bc355e2f9
+PASS Langfuse agent-chat with session=viewer:cp6-041cb3836a39, CHAT and TOOL run_python
+TRACE_URL=http://127.0.0.1:28109/project/vin-day28-agent/traces/7d26734b2f03eccfa1b4ecf4969dc6bb
+PASS one trace per turn, tool parentage and no prompt, payload or credentials in traces
 PASS Prometheus 10/10 targets up and 9/9 SLO rules healthy
 PASS Grafana panel queries: 18/19 with data, all 3 agent panels populated
 Grafana panels without a sample now: Alert đang bắn
 
-Demo trên project CP7
+Demo trên project CP7 (21:01:47 -> 21:02:18)
+Đổi CRM bằng UPDATE crm.accounts trong Postgres, rồi đi qua Debezium -> Kafka -> Airflow -> Gold -> agent -> duyệt -> ERP -> trace.
 PASS demo CRM C-1001: credit_vnd 280000000 -> 279000000
-PASS demo CDC/Airflow/Gold: version 6 -> 7
-PASS demo Agent read updated CRM; viewer approval 403; analyst submitted R-5555888962
-PASS Langfuse agent-chat with session=analyst:cp7-demo-893b8d047a, CHAT and TOOL read_crm
-TRACE_URL=http://127.0.0.1:28109/project/vin-day28-agent/traces/83b11312e1f951f06e2a9f6f5c93cfc1
-PASS Langfuse agent-chat with session=analyst:cp7-demo-893b8d047a, CHAT and TOOL create_credit_request
-TRACE_URL=http://127.0.0.1:28109/project/vin-day28-agent/traces/f3cc1b9e7537084c67f18074ae5dd7f1
-PASS Langfuse agent-chat with session=analyst:cp7-demo-893b8d047a, CHAT and TOOL create_credit_request
-TRACE_URL=http://127.0.0.1:28109/project/vin-day28-agent/traces/dde3e92b1838bf77280e692683391c49
+PASS demo CDC/Airflow/Gold: version 3 -> 4 sau 21 giây, Gold credit_vnd = 279000000
+PASS demo Agent đọc CRM mới: câu trả lời có 279000000, tool_calls=['read_crm']
+PASS demo viewer duyệt -> 403
+PASS demo analyst duyệt -> đúng 1 yêu cầu ERP R-5263035046
+PASS Langfuse agent-chat with session=analyst:cp7-demo-67402df632, CHAT and TOOL read_crm
+TRACE_URL=http://127.0.0.1:28109/project/vin-day28-agent/traces/dcef7ac131546ff9c9afab1a20ab2c31
+PASS Langfuse agent-chat with session=analyst:cp7-demo-67402df632, CHAT and TOOL create_credit_request
+TRACE_URL=http://127.0.0.1:28109/project/vin-day28-agent/traces/95a7f1705e667c7948086fef1b2fdc29
+PASS Langfuse agent-chat with session=analyst:cp7-demo-67402df632, CHAT and TOOL create_credit_request
+TRACE_URL=http://127.0.0.1:28109/project/vin-day28-agent/traces/25925078c2ad92078acd5b386c8bf7eb
 PASS one trace per turn, tool parentage and no prompt, payload or credentials in traces
+PASS demo trace có 2 span LiteLLM POST /v1/chat/completions dưới ['CHAT']; chi phí ghi trên ['chat llm']
+Lý do yêu cầu ERP chứa một chuỗi đánh dấu ngẫu nhiên; kiểm tra trace xác nhận chuỗi đó không xuất hiện trong trace.
 
 Chi phí LiteLLM đo trên DB project CP7
-| Lần | ID | Gọi model `llm` | Chi phí |
-| --- | --- | ---: | ---: |
-| 1 | `8ae90959` | 36 | 0.00851295 USD |
-| 2 | `bc685b6e` | 36 | 0.00856230 USD |
-| 3 | `5c7bfe55` | 36 | 0.00848760 USD |
-Tổng ba lượt 0.02556285 USD. Tổng project tại lúc đo 0.05264745 USD (gồm cả lượt thử trước khi sửa, demo và kiểm tra bổ sung).
+Bảng LiteLLM_SpendLogs, model_group = llm, khung thời gian lấy từ từng lần make test (gồm cả lượt gọi của research-agent).
+| Lần | ID | Gọi model `llm` | Token vào / ra | Chi phí |
+| --- | --- | ---: | ---: | ---: |
+| 1 | `f1adf735` | 36 | 83737 / 2894 | 0.00897855 USD |
+| 2 | `8f96e22a` | 39 | 92338 / 3519 | 0.00954930 USD |
+| 3 | `6e3d8879` | 36 | 83776 / 2849 | 0.00845820 USD |
+Tổng ba lượt 0.02698605 USD. Demo 0.00079560 USD (4 lần gọi), make verify + cp6_smoke 0.00104895 USD (5 lần gọi).
+Tổng project tại lúc đo 0.02883060 USD (120 lần gọi llm). Lần 2 có thêm 3 lần gọi do agent đi thêm bước trong một ca, vẫn đạt.
 
 Bảng dịch vụ khi chạy Docker stats
-Snapshot 2026-12-16T00:22:29+07:00
+Snapshot 2026-12-16T21:03:04+07:00, 22 dịch vụ running (healthy), 4 job hoàn tất mã 0.
 
 | Dịch vụ | Trạng thái | RAM đang dùng / giới hạn |
 | --- | --- | --- |
-| `agent-api` | running (healthy) | 115.5MiB / 512MiB |
-| `airflow-scheduler` | running (healthy) | 669.8MiB / 1.758GiB |
-| `airflow-webserver` | running (healthy) | 935.8MiB / 1.758GiB |
-| `clickhouse` | running (healthy) | 664MiB / 2GiB |
-| `connect` | running (healthy) | 630.3MiB / 1.27GiB |
-| `grafana` | running (healthy) | 104.2MiB / 512MiB |
-| `kafka` | running (healthy) | 393.5MiB / 1.172GiB |
-| `langfuse-web` | running (healthy) | 957.7MiB / 2.5GiB |
-| `langfuse-worker` | running (healthy) | 342.8MiB / 1GiB |
-| `litellm` | running (healthy) | 1.026GiB / 2GiB |
+| `agent-api` | running (healthy) | 121.4MiB / 512MiB |
+| `airflow-scheduler` | running (healthy) | 750MiB / 1.758GiB |
+| `airflow-webserver` | running (healthy) | 714.3MiB / 1.758GiB |
+| `clickhouse` | running (healthy) | 701.9MiB / 2GiB |
+| `connect` | running (healthy) | 678.1MiB / 1.27GiB |
+| `grafana` | running (healthy) | 106.1MiB / 512MiB |
+| `kafka` | running (healthy) | 381.7MiB / 1.172GiB |
+| `langfuse-web` | running (healthy) | 944.5MiB / 2.5GiB |
+| `langfuse-worker` | running (healthy) | 337.7MiB / 1GiB |
+| `litellm` | running (healthy) | 945.7MiB / 2GiB |
 | `litellm-init` | hoàn tất (0) | — |
-| `mcp-actions` | running (healthy) | 61.2MiB / 384MiB |
-| `mcp-data` | running (healthy) | 68.19MiB / 384MiB |
-| `mcp-knowledge` | running (healthy) | 62.98MiB / 384MiB |
-| `minio` | running (healthy) | 209.6MiB / 800MiB |
+| `mcp-actions` | running (healthy) | 52.67MiB / 384MiB |
+| `mcp-data` | running (healthy) | 63.66MiB / 384MiB |
+| `mcp-knowledge` | running (healthy) | 64.83MiB / 384MiB |
+| `minio` | running (healthy) | 264.1MiB / 800MiB |
 | `minio-init` | hoàn tất (0) | — |
-| `pipeline` | running (healthy) | 184MiB / 2GiB |
-| `postgres` | running (healthy) | 181.3MiB / 1GiB |
-| `prometheus` | running (healthy) | 53.79MiB / 512MiB |
-| `qdrant` | running | 109.7MiB / 1GiB |
-| `redis` | running (healthy) | 11.11MiB / 256MiB |
+| `pipeline` | running (healthy) | 213.6MiB / 2GiB |
+| `postgres` | running (healthy) | 178.5MiB / 1GiB |
+| `prometheus` | running (healthy) | 61.17MiB / 512MiB |
+| `qdrant` | running (healthy) | 94.26MiB / 1GiB |
+| `redis` | running (healthy) | 10.02MiB / 256MiB |
 | `register-cdc` | hoàn tất (0) | — |
-| `research-agent` | running (healthy) | 69.29MiB / 384MiB |
-| `sandbox-runner` | running (healthy) | 44.19MiB / 384MiB |
+| `research-agent` | running (healthy) | 73.81MiB / 384MiB |
+| `sandbox-runner` | running (healthy) | 41.5MiB / 384MiB |
 | `seed-data` | hoàn tất (0) | — |
-| `vllm-embedding` | running (healthy) | 3.448GiB / 5GiB |
+| `vllm-embedding` | running (healthy) | 2.792GiB / 5GiB |
 
-Khôi phục project phát triển
-Đã dừng project CP7 và giữ volume để đối chiếu.
-vin-day28: 22 dịch vụ chạy lại trên 8 volume ban đầu. [up] Ready: 26 Compose services.
+Lần chạy trước: vin-day28-cp7-02, commit 4347351, 2026-12-16T00:22:30+07:00
+Docker Desktop 29.1.3 / Compose v5.0.1, 16 CPU, 15,28 GiB RAM cho Docker. Nhánh feat/cp7-integration gồm phần CP6 từ PR #11.
+Ba lần make test 8ae90959 (117.9s), bc685b6e (118.4s), 5c7bfe55 (122.0s) đều 10/10; make verify failures=0, warnings=0; secret-scan 112 tệp PASS.
+Demo: C-1001 280000000 -> 279000000, Gold version 6 -> 7, analyst ghi R-5555888962. Ba lượt tốn 0.02556285 USD.
+Các lỗi gặp khi dựng sạch lần đó và cách sửa (REPORT mục 9, lỗi 11–13):
+Lần khởi động trước đó gặp CP1252 khi in tiếng Việt và docs_embed hết ba lượt thử trước khi LiteLLM sẵn sàng.
+Bản chạy sạch dùng UTF-8, scheduler đợi register-cdc và litellm-init, và DAG tài liệu thử lại sau lần publish lỗi.
+PASS unchanged docs retry after failed index run and skip after a successful run
+Lần kiểm tra thứ ba trước khi sửa bị lỗi xác minh trace khi V8 hết heap và Langfuse Web tự khởi động lại.
+Langfuse Web dùng giới hạn container 2560 MiB và NODE_OPTIONS=--max-old-space-size=1536.
+1728 MiB V8 heap limit
+Langfuse web restarts during successful series: 0

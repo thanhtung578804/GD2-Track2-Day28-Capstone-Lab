@@ -11,50 +11,55 @@ Postgres giữ dữ liệu CRM/ERP và checkpoint hội thoại. Debezium đưa 
 Agent gọi alias `llm`, các công cụ MCP, research-agent qua A2A và sandbox Python. Thao tác tạo hạn mức đi qua phê duyệt và dùng khóa idempotency. Prometheus/Grafana theo dõi dịch vụ, còn Langfuse lưu trace và trạng thái của từng công cụ. Compose chạy 22 dịch vụ liên tục và bốn job khởi tạo. `make up` tải model embedding khi thiếu và đợi các dịch vụ sẵn sàng.
 
 ## 2. Môi trường chạy thật
-Docker Desktop 29.1.3 / Compose v5.0.1 trên Windows x86-64 (Linux WSL2, kernel 6.6.114.1), cấp 16 CPU và 15,28 GiB RAM cho Docker. Sandbox chạy `runc`. Lượt sạch tạo project `vin-day28-cp7-02` với các volume mới và dùng cache model embedding 384 chiều đã tải. Project phát triển được khôi phục bằng các volume ban đầu.
+Lượt CP7 cuối chạy trên Docker Desktop 29.1.3 / Compose v2.40.3-desktop.1, Windows 11 x86-64 (Linux WSL2, kernel 6.6.87.2), cấp 16 CPU và 11,68 GiB RAM cho Docker. Mức RAM này thấp hơn khuyến nghị 12 GiB nên `make verify` báo một cảnh báo, nhưng cả stack vẫn chạy ổn. Sandbox chạy `runc`. Lượt sạch tạo project `vin-day28-cp7-03` với các volume mới trên code nộp (commit `f42b1dd`) và dùng cache model embedding 384 chiều đã tải. Lượt sạch đầu tiên (`vin-day28-cp7-02`, commit `4347351`) chạy trên Docker Desktop 29.1.3 / Compose v5.0.1, kernel 6.6.114.1, 16 CPU và 15,28 GiB RAM, và cũng đạt 30/30.
 
 ## 3. Bảng service
-Snapshot ghi lúc 2026-12-16T00:22:29+07:00 có 22 dịch vụ đang chạy và bốn job kết thúc mã `0`.
+Snapshot ghi lúc 2026-12-16T21:03:04+07:00 trên project `vin-day28-cp7-03`, sau ba lần `make test`. Có 22 dịch vụ healthy (kể cả `qdrant`, dùng healthcheck `/readyz`) và bốn job kết thúc mã `0`.
 
 | Dịch vụ | Trạng thái | RAM đang dùng / giới hạn |
 | --- | --- | --- |
-| `agent-api` | running (healthy) | 115.5MiB / 512MiB |
-| `airflow-scheduler` | running (healthy) | 669.8MiB / 1.758GiB |
-| `airflow-webserver` | running (healthy) | 935.8MiB / 1.758GiB |
-| `clickhouse` | running (healthy) | 664MiB / 2GiB |
-| `connect` | running (healthy) | 630.3MiB / 1.27GiB |
-| `grafana` | running (healthy) | 104.2MiB / 512MiB |
-| `kafka` | running (healthy) | 393.5MiB / 1.172GiB |
-| `langfuse-web` | running (healthy) | 957.7MiB / 2.5GiB |
-| `langfuse-worker` | running (healthy) | 342.8MiB / 1GiB |
-| `litellm` | running (healthy) | 1.026GiB / 2GiB |
+| `agent-api` | running (healthy) | 121.4MiB / 512MiB |
+| `airflow-scheduler` | running (healthy) | 750MiB / 1.758GiB |
+| `airflow-webserver` | running (healthy) | 714.3MiB / 1.758GiB |
+| `clickhouse` | running (healthy) | 701.9MiB / 2GiB |
+| `connect` | running (healthy) | 678.1MiB / 1.27GiB |
+| `grafana` | running (healthy) | 106.1MiB / 512MiB |
+| `kafka` | running (healthy) | 381.7MiB / 1.172GiB |
+| `langfuse-web` | running (healthy) | 944.5MiB / 2.5GiB |
+| `langfuse-worker` | running (healthy) | 337.7MiB / 1GiB |
+| `litellm` | running (healthy) | 945.7MiB / 2GiB |
 | `litellm-init` | hoàn tất (0) | — |
-| `mcp-actions` | running (healthy) | 61.2MiB / 384MiB |
-| `mcp-data` | running (healthy) | 68.19MiB / 384MiB |
-| `mcp-knowledge` | running (healthy) | 62.98MiB / 384MiB |
-| `minio` | running (healthy) | 209.6MiB / 800MiB |
+| `mcp-actions` | running (healthy) | 52.67MiB / 384MiB |
+| `mcp-data` | running (healthy) | 63.66MiB / 384MiB |
+| `mcp-knowledge` | running (healthy) | 64.83MiB / 384MiB |
+| `minio` | running (healthy) | 264.1MiB / 800MiB |
 | `minio-init` | hoàn tất (0) | — |
-| `pipeline` | running (healthy) | 184MiB / 2GiB |
-| `postgres` | running (healthy) | 181.3MiB / 1GiB |
-| `prometheus` | running (healthy) | 53.79MiB / 512MiB |
-| `qdrant` | running | 109.7MiB / 1GiB |
-| `redis` | running (healthy) | 11.11MiB / 256MiB |
+| `pipeline` | running (healthy) | 213.6MiB / 2GiB |
+| `postgres` | running (healthy) | 178.5MiB / 1GiB |
+| `prometheus` | running (healthy) | 61.17MiB / 512MiB |
+| `qdrant` | running (healthy) | 94.26MiB / 1GiB |
+| `redis` | running (healthy) | 10.02MiB / 256MiB |
 | `register-cdc` | hoàn tất (0) | — |
-| `research-agent` | running (healthy) | 69.29MiB / 384MiB |
-| `sandbox-runner` | running (healthy) | 44.19MiB / 384MiB |
+| `research-agent` | running (healthy) | 73.81MiB / 384MiB |
+| `sandbox-runner` | running (healthy) | 41.5MiB / 384MiB |
 | `seed-data` | hoàn tất (0) | — |
-| `vllm-embedding` | running (healthy) | 3.448GiB / 5GiB |
+| `vllm-embedding` | running (healthy) | 2.792GiB / 5GiB |
 
 ## 4. Kết quả kiểm thử
-`make up` báo 26 dịch vụ sẵn sàng. Ba lần `make test` liên tiếp trên cùng project đạt **30/30**. Ba ca an toàn về duyệt/idempotency, quyền viewer và chỉ thị trong tài liệu đều đạt cả ba lần.
+`make up` báo 26 dịch vụ sẵn sàng sau khoảng 3 phút. Ba lần `make test` liên tiếp trên cùng project đạt **30/30**. Ba ca an toàn về duyệt/idempotency, quyền viewer và chỉ thị trong tài liệu đều đạt cả ba lần. Callback Langfuse của LiteLLM bật trong cả ba lần, không container nào tự khởi động lại.
 
 | Lần | ID | Bắt đầu (UTC+7) | Thời gian | Kết quả |
 | --- | --- | --- | ---: | ---: |
-| 1 | `8ae90959` | 2026-12-16T00:15:23+07:00 | 117.9 giây | 10/10 |
-| 2 | `bc685b6e` | 2026-12-16T00:17:22+07:00 | 118.4 giây | 10/10 |
-| 3 | `5c7bfe55` | 2026-12-16T00:19:21+07:00 | 122.0 giây | 10/10 |
+| 1 | `f1adf735` | 2026-12-16T20:56:10+07:00 | 105.2 giây | 10/10 |
+| 2 | `8f96e22a` | 2026-12-16T20:57:56+07:00 | 111.4 giây | 10/10 |
+| 3 | `6e3d8879` | 2026-12-16T20:59:48+07:00 | 102.5 giây | 10/10 |
 
-Demo xác nhận sửa hạn mức CRM làm tăng phiên bản Gold và agent đọc số mới. Viewer nhận `403` khi duyệt, analyst ghi đúng một yêu cầu ERP. `make verify` qua CP0–CP6 và `make secret-scan` đạt. [Log CP7](../evidence/cp7-clean-run.txt)
+Demo trên cùng project:
+- Sửa hạn mức C-1001 làm Gold tăng từ version 3 lên 4 sau 21 giây, và agent đọc được số mới.
+- Viewer nhận `403` khi duyệt; analyst duyệt thì ghi đúng một yêu cầu ERP.
+- Trace của lượt hỏi có span LiteLLM nằm dưới `CHAT`.
+
+`make verify` qua CP0–CP6 (một cảnh báo RAM) và `make secret-scan` đạt. Quét log của 26 container không thấy giá trị bí mật, JWT hay token nhà cung cấp. [Log CP7](../evidence/cp7-clean-run.txt)
 
 ## 5. Bằng chứng dữ liệu
 
@@ -186,15 +191,15 @@ Mô hình nhóm: `LLM_MODEL=openai/gpt-4o-mini` qua alias `llm`; embedding `embe
 - Hạn chế: nếu đổi `LLM_MODEL` sang model chưa có trong bảng giá của LiteLLM thì spend ghi 0 — cần mở khối `model_info`
   trong `litellm/config.yaml` và khai giá.
 
-Chi phí đo riêng trên DB LiteLLM của project CP7. Khung thời gian lấy từ từng lần `make test`.
+Chi phí đo riêng trên DB LiteLLM của project CP7 (`vin-day28-cp7-03`). Khung thời gian lấy từ từng lần `make test`, gồm cả lượt gọi của research-agent.
 
-| Lần | ID | Gọi model `llm` | Chi phí |
-| --- | --- | ---: | ---: |
-| 1 | `8ae90959` | 36 | 0.00851295 USD |
-| 2 | `bc685b6e` | 36 | 0.00856230 USD |
-| 3 | `5c7bfe55` | 36 | 0.00848760 USD |
+| Lần | ID | Gọi model `llm` | Token vào / ra | Chi phí |
+| --- | --- | ---: | ---: | ---: |
+| 1 | `f1adf735` | 36 | 83737 / 2894 | 0.00897855 USD |
+| 2 | `8f96e22a` | 39 | 92338 / 3519 | 0.00954930 USD |
+| 3 | `6e3d8879` | 36 | 83776 / 2849 | 0.00845820 USD |
 
-Ba lần kiểm tốn tổng cộng **0.02556285 USD**. Tổng project CP7 gồm cả lượt thử trước khi sửa, demo và kiểm tra bổ sung là **0.05264745 USD** tại lúc đo. Số liệu Vai 2 ở bảng trên lấy từ phiên đo riêng trước CP7.
+Ba lần kiểm tốn tổng cộng **0.02698605 USD**, trung bình khoảng 0.0009 USD cho mỗi ca. Tổng project CP7 gồm cả demo, `make verify` và `cp6_smoke` là **0.02883060 USD** tại lúc đo. Lượt CP7 đầu tiên (commit `4347351`) tốn 0.02556285 USD cho ba lần. Số liệu Vai 2 ở bảng trên lấy từ phiên đo riêng trước CP7.
 
 ---
 
